@@ -8,18 +8,19 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { formatUsd } from '../mapping';
 import { fmtFracPct, fmtFracPctPlain, fmtPp, fmtUsdExact, signCls } from '../rebalances';
-import { downloadTradesCsv, getRebalance } from '../service';
 import type {
   OffCalendarExit,
   PositionAfter,
   PositionBefore,
   RebalanceDetailOut,
   RebalanceIndexRow,
+  RebalancesSource,
 } from '../types';
 import { FillsTable } from './FillsTable';
 
 export interface RebalanceDetailProps {
-  jobId: string;
+  /** Backtest job or Strategy Tracker (memoized by the caller). */
+  source: RebalancesSource;
   /** Backend `seq` (0-based) of the selected rebalance. */
   seq: number;
   /** Total rebalances in the run (index `total`). */
@@ -52,13 +53,14 @@ type DetailState =
   | { kind: 'error'; message: string }
   | { kind: 'done'; data: RebalanceDetailOut };
 
-function useRebalanceDetail(jobId: string, seq: number): DetailState {
+function useRebalanceDetail(source: RebalancesSource, seq: number): DetailState {
   const [state, setState] = useState<DetailState>({ kind: 'loading' });
   useEffect(() => {
     let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState({ kind: 'loading' });
-    getRebalance(jobId, seq)
+    source
+      .getDetail(seq)
       .then((data) => {
         if (!cancelled) setState({ kind: 'done', data });
       })
@@ -68,7 +70,7 @@ function useRebalanceDetail(jobId: string, seq: number): DetailState {
     return () => {
       cancelled = true;
     };
-  }, [jobId, seq]);
+  }, [source, seq]);
   return state;
 }
 
@@ -322,12 +324,12 @@ function Book<T>({
 
 const chip = (v: string) => <span className={`sb-rb-chip sb-rb-chip-${v}`}>{v}</span>;
 
-function BeforeBook({ d }: { d: RebalanceDetailOut }) {
+function BeforeBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean }) {
   const rows = d.positions_before;
   const invested = rows.reduce((s, p) => s + p.value, 0);
   return (
     <Book<PositionBefore>
-      title="Antes · al cierre de la decisión"
+      title={tracker ? 'Antes · al cierre' : 'Antes · al cierre de la decisión'}
       testId="sb-rb-before"
       sub={bookSub(rows.length, invested, num(d.metrics, 'cash_before'), num(d.metrics, 'value_before'))}
       rows={rows}
@@ -359,12 +361,12 @@ function BeforeBook({ d }: { d: RebalanceDetailOut }) {
   );
 }
 
-function AfterBook({ d }: { d: RebalanceDetailOut }) {
+function AfterBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean }) {
   const rows = d.positions_after;
   const invested = rows.reduce((s, p) => s + p.value, 0);
   return (
     <Book<PositionAfter>
-      title="Después · tras la apertura de ejecución"
+      title={tracker ? 'Después · al mismo cierre' : 'Después · tras la apertura de ejecución'}
       testId="sb-rb-after"
       sub={bookSub(rows.length, invested, num(d.metrics, 'cash_after'), num(d.metrics, 'value_after'))}
       rows={rows}
@@ -411,7 +413,17 @@ function AfterBook({ d }: { d: RebalanceDetailOut }) {
 
 // ---------------------------------------------------------------- stops
 
-function ExitsTable({ exits, testId }: { exits: OffCalendarExit[]; testId: string }) {
+type ReasonText = (code: string | null | undefined) => string | null;
+
+function ExitsTable({
+  exits,
+  testId,
+  reasonText,
+}: {
+  exits: OffCalendarExit[];
+  testId: string;
+  reasonText?: ReasonText;
+}) {
   const total = exits.reduce((s, e) => s + e.pnl, 0);
   return (
     <div className="sb-rb-exits-scroll">
@@ -432,7 +444,7 @@ function ExitsTable({ exits, testId }: { exits: OffCalendarExit[]; testId: strin
             <tr key={`${e.symbol_id}-${e.date}-${i}`} data-testid="sb-rb-exit-row">
               <td style={{ fontWeight: 600 }}>{symLabel(e.ticker, e.symbol_id)}</td>
               <td>
-                <span className="sb-chip neg">{e.reason}</span>
+                <span className="sb-chip neg">{reasonText?.(e.reason) ?? e.reason}</span>
               </td>
               <td className="dim">{e.date}</td>
               <td className="num sb-rb-exits-wide">{fmtShares(e.shares)}</td>
@@ -460,7 +472,9 @@ function ExitsTable({ exits, testId }: { exits: OffCalendarExit[]; testId: strin
   );
 }
 
-function Stops({ d }: { d: RebalanceDetailOut }) {
+function Stops({ d, source }: { d: RebalanceDetailOut; source: RebalancesSource }) {
+  const tracker = source.kind === 'tracker';
+  const reasonText = source.exitReasonText;
   // #351: a result computed (or recomputed) with the off-calendar accounting
   // carries `realized_pnl_off_calendar`; an older one only has the plain list.
   const accounted = num(d.metrics, 'realized_pnl_off_calendar') != null;
@@ -503,15 +517,16 @@ function Stops({ d }: { d: RebalanceDetailOut }) {
       {exits.length === 0 ? (
         <div className="card-sub sb-rb-stops-empty">Ninguna desde el rebalanceo anterior.</div>
       ) : (
-        <ExitsTable exits={exits} testId="sb-rb-stops-table" />
+        <ExitsTable exits={exits} testId="sb-rb-stops-table" reasonText={reasonText} />
       )}
       {after.length > 0 && (
         <div className="sb-rb-stops-after" data-testid="sb-rb-stops-after">
           <div className="card-title">Posteriores a este rebalanceo</div>
           <div className="card-sub">
-            No hay un rebalanceo siguiente: no suman en el P&amp;L de este rebalanceo, sí en el total del backtest.
+            No hay un rebalanceo siguiente: no suman en el P&amp;L de este rebalanceo, sí en el total
+            {tracker ? ' del tracker' : ' del backtest'}.
           </div>
-          <ExitsTable exits={after} testId="sb-rb-stops-after-table" />
+          <ExitsTable exits={after} testId="sb-rb-stops-after-table" reasonText={reasonText} />
         </div>
       )}
     </div>
@@ -521,7 +536,7 @@ function Stops({ d }: { d: RebalanceDetailOut }) {
 // ---------------------------------------------------------------- detail
 
 export function RebalanceDetail({
-  jobId,
+  source,
   seq,
   total,
   row,
@@ -531,7 +546,8 @@ export function RebalanceDetail({
   onPrev,
   onNext,
 }: RebalanceDetailProps) {
-  const state = useRebalanceDetail(jobId, seq);
+  const state = useRebalanceDetail(source, seq);
+  const tracker = source.kind === 'tracker';
   const [side, setSide] = useState<'before' | 'after'>('before');
   const [csvError, setCsvError] = useState<string | null>(null);
   const d = state.kind === 'done' ? state.data : null;
@@ -562,6 +578,8 @@ export function RebalanceDetail({
   const periodEnd = d?.period_end ?? row?.period_end;
   const skipped = d?.skipped ?? row?.skipped ?? false;
   const next = items.find((r) => r.seq === seq + 1);
+  const skipWhy = tracker ? (source.skipReasonText?.(d?.skip_reason ?? row?.skip_reason) ?? null) : null;
+  const periodOpen = d?.period_open ?? row?.period_open ?? false;
 
   return (
     <div className="sb-rb-detail" data-testid="sb-rb-detail">
@@ -588,14 +606,31 @@ export function RebalanceDetail({
             </div>
             {decision && (
               <div className="card-sub" data-testid="sb-rb-detail-dates">
-                Decidido al cierre del {decision} ·{' '}
-                {skipped ? 'saltado por banda de drift (sin fills)' : `ejecutado en la apertura del ${fillDate}`}
+                {tracker ? (
+                  <>
+                    Límite del {decision} ·{' '}
+                    {skipped
+                      ? `saltado${skipWhy ? `: ${skipWhy}` : ''} (sin fills)`
+                      : `llenado al cierre del ${fillDate}`}
+                  </>
+                ) : (
+                  <>
+                    Decidido al cierre del {decision} ·{' '}
+                    {skipped ? 'saltado por banda de drift (sin fills)' : `ejecutado en la apertura del ${fillDate}`}
+                  </>
+                )}
               </div>
             )}
             {decision && periodEnd && (
               <div className="card-sub">
-                Período: {decision} → {periodEnd} al cierre ·{' '}
-                {next ? `siguiente rebalanceo ${next.decision_date}` : 'último rebalanceo de la ventana'}
+                Período: {tracker ? fillDate : decision} → {periodEnd} al cierre ·{' '}
+                {next
+                  ? `siguiente rebalanceo ${next.decision_date}`
+                  : tracker
+                    ? periodOpen
+                      ? 'período en curso'
+                      : 'último rebalanceo'
+                    : 'último rebalanceo de la ventana'}
               </div>
             )}
           </div>
@@ -625,25 +660,34 @@ export function RebalanceDetail({
                 </button>
               </div>
               <div className="sb-rb-books" data-side={side}>
-                <BeforeBook d={d} />
-                <AfterBook d={d} />
+                <BeforeBook d={d} tracker={tracker} />
+                <AfterBook d={d} tracker={tracker} />
               </div>
 
               <div className="card sb-rb-fills">
                 <div className="card-head">
                   <div>
                     <div className="card-title">Fills de este rebalanceo</div>
-                    <div className="card-sub">Ejecutados en la apertura del {d.fill_date}, netos de costos.</div>
+                    <div className="card-sub">
+                      {tracker
+                        ? `Llenados al cierre del ${d.fill_date}, netos de costos.`
+                        : `Ejecutados en la apertura del ${d.fill_date}, netos de costos.`}
+                    </div>
                   </div>
                 </div>
-                <FillsTable fills={d.trades} curve={curve} initialHeld={held} />
+                <FillsTable
+                  fills={d.trades}
+                  curve={curve}
+                  initialHeld={held}
+                  reasonText={source.exitReasonText}
+                />
                 <div className="sb-rb-fills-foot">
                   <button
                     type="button"
                     className="sb-link"
                     onClick={() => {
                       setCsvError(null);
-                      downloadTradesCsv(jobId).catch(() => setCsvError('No se pudo descargar el CSV.'));
+                      source.downloadTradesCsv().catch(() => setCsvError('No se pudo descargar el CSV.'));
                     }}
                   >
                     Exportar trade log completo (CSV)
@@ -652,7 +696,7 @@ export function RebalanceDetail({
                 </div>
               </div>
 
-              <Stops d={d} />
+              <Stops d={d} source={source} />
             </>
           )}
         </div>

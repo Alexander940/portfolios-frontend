@@ -12,12 +12,14 @@ import { DriftPanel } from './components/DriftPanel';
 import { PerformanceSection } from './components/PerformanceSection';
 import { SectorComposition } from './components/SectorComposition';
 import { EventsJournal } from './components/EventsJournal';
+import { RebalancesSection } from './components/RebalancesSection';
 import './tracker.css';
 
 /**
  * Strategy Tracker detail view (route: /dashboard/strategy/:strategyId).
  * Sections land incrementally: header/banners/actions (#5), activation (#6),
- * positions (#7), drift (#8), performance (#9), sectors (#10), journal (#11).
+ * positions (#7), drift (#8), performance (#9), sectors (#10), rebalances
+ * (portfolios-backend#362), journal (#11).
  */
 export function TrackerDetail() {
   const { strategyId } = useParams<{ strategyId: string }>();
@@ -71,6 +73,7 @@ export function TrackerDetail() {
       <DriftPanel />
       <PerformanceSection />
       <SectorComposition />
+      <RebalancesSection />
       <EventsJournal />
     </div>
   );
