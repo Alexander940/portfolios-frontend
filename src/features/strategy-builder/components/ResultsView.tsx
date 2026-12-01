@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useBaskets } from '../hooks/useBaskets';
 import { Icon } from '../icons';
 import { formatUsd, type DisplayResult } from '../mapping';
-import { downloadTradesCsv } from '../service';
+import { backtestRebalancesSource, downloadTradesCsv } from '../service';
 import { Tip } from './formBits';
 import { EquityChart, type EquityChartMode } from './EquityChart';
 import { RebalancesView } from './RebalancesView';
@@ -230,6 +230,11 @@ export function ResultsView({
   const [baseMode, setBaseMode] = useState<EquityChartMode>('index_100');
   const [tab, setTab] = useState<ResultsTab>('overview');
   const [csvBusy, setCsvBusy] = useState(false);
+  // Memoized: the source's identity is the «Rebalanceos» tab's fetch key.
+  const rebalancesSource = useMemo(
+    () => (jobId ? backtestRebalancesSource(jobId) : null),
+    [jobId],
+  );
 
   if (status === 'running') {
     return (
@@ -439,7 +444,7 @@ export function ResultsView({
       {tab === 'selection' && <SelectionTraceView jobId={jobId ?? null} />}
 
       {tab === 'rebalances' && (
-        <RebalancesView jobId={jobId ?? null} cadence={cadence} onRerun={onRerun} />
+        <RebalancesView source={rebalancesSource} cadence={cadence} onRerun={onRerun} />
       )}
     </div>
   );

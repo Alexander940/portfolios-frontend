@@ -554,16 +554,8 @@
   min-width: 130px;
   margin-bottom: 0;
 }
-.trk-event-chips {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.trk-event-chips .trk-date-label {
-  min-width: 130px;
-  margin-bottom: 0;
-}
+
+
 .trk-event-pager {
   display: flex;
   align-items: center;

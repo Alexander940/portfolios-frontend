@@ -758,6 +758,12 @@ export interface TradeRow {
    *  `"stop_loss"` / `"trailing_stop_atr"` = stop sale. Legacy results
    *  (before #280) do not carry the key at all. */
   reason?: string | null;
+  /** Only on a Strategy Tracker's rebalances (portfolios-backend#360): there
+   *  `reason` is also why a name fully left at the rebalance
+   *  (`fell_out_of_top_n`, `left_filters`…), `detail` its readable text and
+   *  `kind` the backend's own fill class. Absent on a backtest. */
+  detail?: string | null;
+  kind?: string | null;
 }
 
 export interface BacktestResultOut {
@@ -902,6 +908,30 @@ export interface RebalanceIndexRow {
   realized_pnl?: number | null;
   realized_pnl_rebalance?: number | null;
   realized_pnl_off_calendar?: number | null;
+  /** Strategy Tracker only (portfolios-backend#360); absent on a backtest.
+   *  `skip_reason`: why the boundary was skipped; `reason`: cadence /
+   *  version_rebase / initial_materialization; `period_open`: the period is
+   *  still running (returns are «to date»); `reconstructed`: the row was
+   *  rebuilt from the ledger, not captured live. */
+  skip_reason?: string | null;
+  reason?: string | null;
+  period_open?: boolean | null;
+  reconstructed?: boolean | null;
+}
+
+/** Where the «Rebalanceos» views read from: a backtest job (builder) or a
+ *  Strategy Tracker (portfolios-backend#362). Same response shapes; the views
+ *  only branch on `kind` for wording. Callers must memoize it — its identity
+ *  is the fetch key. */
+export interface RebalancesSource {
+  kind: 'backtest' | 'tracker';
+  getIndex(): Promise<RebalancesIndexResponse>;
+  getDetail(seq: number): Promise<RebalanceDetailOut>;
+  downloadRebalancesCsv(): Promise<void>;
+  downloadTradesCsv(): Promise<void>;
+  /** Readable text for a skip / exit reason code (tracker). */
+  skipReasonText?: (code: string | null | undefined) => string | null;
+  exitReasonText?: (code: string | null | undefined) => string | null;
 }
 
 export interface RebalancePeriodRef {
@@ -1015,6 +1045,11 @@ export interface RebalanceDetailOut {
   /** Only on the LAST rebalance: the exits after it. Not part of its
    *  `realized_pnl`. */
   off_calendar_exits_after?: OffCalendarExit[];
+  /** Strategy Tracker only — see `RebalanceIndexRow`. */
+  skip_reason?: string | null;
+  reason?: string | null;
+  period_open?: boolean | null;
+  reconstructed?: boolean | null;
 }
 
 // ---- form config (UI-side) ----

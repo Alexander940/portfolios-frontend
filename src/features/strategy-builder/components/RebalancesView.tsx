@@ -22,12 +22,13 @@ import {
   sortRebalances,
   type RebalanceSortKey,
 } from '../rebalances';
-import { downloadRebalancesCsv, downloadTradesCsv, getRebalances } from '../service';
-import type { RebalanceIndexRow, RebalancesIndexResponse } from '../types';
+import type { RebalanceIndexRow, RebalancesIndexResponse, RebalancesSource } from '../types';
 import { RebalanceDetail } from './RebalanceDetail';
 
 interface Props {
-  jobId: string | null;
+  /** Backtest job or Strategy Tracker; null → nothing to show. Memoized by the
+   *  caller: its identity is the fetch key. */
+  source: RebalancesSource | null;
   /** Spec cadence (`weekly`, `monthly`…) for the header; omitted → only N. */
   cadence?: string | null;
   /** Re-run the active strategy with `force: true` (D2). */
@@ -42,14 +43,15 @@ type LoadState =
 
 const STALE_FALLBACK = 'Vuelve a correr el backtest para ver el detalle por rebalanceo.';
 
-function useRebalances(jobId: string | null): LoadState {
+function useRebalances(source: RebalancesSource | null): LoadState {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   useEffect(() => {
-    if (!jobId) return;
+    if (!source) return;
     let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState({ kind: 'loading' });
-    getRebalances(jobId)
+    source
+      .getIndex()
       .then((data) => {
         if (!cancelled) setState({ kind: 'done', data });
       })
@@ -64,13 +66,13 @@ function useRebalances(jobId: string | null): LoadState {
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [source]);
   return state;
 }
 
 const dash = (v: number | null | undefined) => (v == null ? '—' : String(v));
 
-function SummaryCards({ data }: { data: RebalancesIndexResponse }) {
+function SummaryCards({ data, tracker }: { data: RebalancesIndexResponse; tracker: boolean }) {
   const s = data.summary;
   const beat = beatingCounts(data.items);
   const cards: { id: string; k: string; v: string; cls?: string; sub?: string }[] = [
@@ -78,7 +80,7 @@ function SummaryCards({ data }: { data: RebalancesIndexResponse }) {
       id: 'executed',
       k: 'Ejecutados · saltados',
       v: `${s.n_executed} · ${s.n_skipped}`,
-      sub: 'saltados por banda de drift',
+      sub: tracker ? 'saltados: sin fills ese límite' : 'saltados por banda de drift',
     },
     {
       id: 'beating',
@@ -157,7 +159,9 @@ function BarStrip({ rows, onSelect }: { rows: RebalanceIndexRow[]; onSelect: (se
             className={`sb-rb-bar ${r.skipped ? 'skipped' : ''}`}
             data-testid="sb-rb-bar"
             aria-label={`Rebalanceo ${r.decision_date}: retorno ${fmtFracPct(ret)}`}
-            title={`${r.decision_date} · retorno ${fmtFracPct(ret)} · exceso ${fmtFracPct(ex)}`}
+            title={`${r.decision_date} · retorno ${fmtFracPct(ret)} · exceso ${fmtFracPct(ex)}${
+              r.period_open ? ' · en curso' : ''
+            }`}
             onClick={() => onSelect(r.seq)}
           >
             <span
@@ -180,10 +184,17 @@ function BarStrip({ rows, onSelect }: { rows: RebalanceIndexRow[]; onSelect: (se
 function IndexTable({
   rows,
   onSelect,
+  source,
 }: {
   rows: RebalanceIndexRow[];
   onSelect: (seq: number) => void;
+  source: RebalancesSource;
 }) {
+  const tracker = source.kind === 'tracker';
+  const skipTag = (r: RebalanceIndexRow) => {
+    const why = tracker ? (source.skipReasonText?.(r.skip_reason) ?? null) : null;
+    return why ? ` · saltado: ${why}` : ' · saltado';
+  };
   return (
     <div style={{ overflowX: 'auto' }}>
       <table className="tbl sb-rb-table" data-testid="sb-rb-table">
@@ -191,7 +202,7 @@ function IndexTable({
           <tr>
             <th className="num">#</th>
             <th>Decisión</th>
-            <th>Ejecución</th>
+            <th>{tracker ? 'Llenado' : 'Ejecución'}</th>
             <th className="num">Posiciones</th>
             <th className="num">Entradas</th>
             <th className="num">Salidas</th>
@@ -226,7 +237,17 @@ function IndexTable({
                 >
                   {r.decision_date}
                 </button>
-                {r.skipped && <span className="sb-rb-skip-tag"> · saltado</span>}
+                {r.skipped && <span className="sb-rb-skip-tag">{skipTag(r)}</span>}
+                {r.reconstructed && (
+                  <span
+                    className="sb-rb-skip-tag"
+                    data-testid="sb-rb-reconstructed"
+                    title="Reconstruido desde el historial de operaciones: es anterior a la captura en vivo"
+                  >
+                    {' '}
+                    · reconstruido
+                  </span>
+                )}
               </td>
               <td className="dim" data-testid="sb-rb-fill-date">
                 {r.skipped ? '—' : r.fill_date}
@@ -243,7 +264,15 @@ function IndexTable({
               <td className={`num ${signCls(r.realized_pnl ?? null)}`} data-testid="sb-rb-realized">
                 {fmtUsdExact(r.realized_pnl)}
               </td>
-              <td className={`num ${signCls(r.period_return)}`}>{fmtFracPct(r.period_return)}</td>
+              <td className={`num ${signCls(r.period_return)}`}>
+                {fmtFracPct(r.period_return)}
+                {r.period_open && (
+                  <span className="sb-rb-skip-tag" data-testid="sb-rb-open" title="El período sigue abierto: retorno a la fecha">
+                    {' '}
+                    · en curso
+                  </span>
+                )}
+              </td>
               <td className="num dim">{fmtFracPct(r.bench_return)}</td>
               <td className={`num ${signCls(r.excess)}`}>{fmtFracPct(r.excess)}</td>
               <td className="num dim">{r.cash_after == null ? '—' : formatUsd(Math.round(r.cash_after))}</td>
@@ -255,8 +284,8 @@ function IndexTable({
   );
 }
 
-export function RebalancesView({ jobId, cadence, onRerun }: Props) {
-  const state = useRebalances(jobId);
+export function RebalancesView({ source, cadence, onRerun }: Props) {
+  const state = useRebalances(source);
   const [sortKey, setSortKey] = useState<RebalanceSortKey>('decision_date');
   const [page, setPage] = useState(0);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
@@ -267,9 +296,10 @@ export function RebalancesView({ jobId, cadence, onRerun }: Props) {
   const sorted = useMemo(() => sortRebalances(items, sortKey), [items, sortKey]);
   const chronological = useMemo(() => sortRebalances(items, 'decision_date'), [items]);
 
-  if (!jobId) {
+  if (!source) {
     return <div className="sb-trades-empty">No hay datos de rebalanceos para este resultado.</div>;
   }
+  const tracker = source.kind === 'tracker';
   if (state.kind === 'loading') {
     return (
       <div className="sb-trades-empty" data-testid="sb-rb-loading">
@@ -313,7 +343,7 @@ export function RebalancesView({ jobId, cadence, onRerun }: Props) {
     const row = idx >= 0 ? chronological[idx] : null;
     return (
       <RebalanceDetail
-        jobId={jobId}
+        source={source}
         seq={selectedSeq}
         total={total}
         row={row}
@@ -339,7 +369,7 @@ export function RebalancesView({ jobId, cadence, onRerun }: Props) {
     setExporting(which);
     setExportError(null);
     try {
-      await (which === 'rebalances' ? downloadRebalancesCsv(jobId) : downloadTradesCsv(jobId));
+      await (which === 'rebalances' ? source.downloadRebalancesCsv() : source.downloadTradesCsv());
     } catch {
       setExportError('No se pudo descargar el CSV.');
     } finally {
@@ -356,8 +386,9 @@ export function RebalancesView({ jobId, cadence, onRerun }: Props) {
             {cadenceEs ? ` · ${cadenceEs}` : ''}
           </div>
           <div className="card-sub">
-            Cada fila es una decisión al cierre y su ejecución en la apertura siguiente. El período de cada una
-            va hasta la siguiente decisión.
+            {tracker
+              ? 'Cada fila es un límite de cadencia, llenado al último cierre. El período de cada una va hasta el siguiente rebalanceo; el último sigue en curso.'
+              : 'Cada fila es una decisión al cierre y su ejecución en la apertura siguiente. El período de cada una va hasta la siguiente decisión.'}
           </div>
         </div>
         <div className="sb-rb-actions">
@@ -400,15 +431,17 @@ export function RebalancesView({ jobId, cadence, onRerun }: Props) {
       </div>
       {exportError && <div className="sb-rb-export-error">{exportError}</div>}
 
-      <SummaryCards data={data} />
+      <SummaryCards data={data} tracker={tracker} />
 
       {data.items.length === 0 ? (
-        <div className="sb-trades-empty">Este backtest no tiene rebalanceos.</div>
+        <div className="sb-trades-empty" data-testid={tracker ? 'tracker-rebalances-empty' : undefined}>
+          {tracker ? 'Este tracker todavía no tiene rebalanceos.' : 'Este backtest no tiene rebalanceos.'}
+        </div>
       ) : (
         <>
           <BarStrip rows={chronological} onSelect={setSelectedSeq} />
           <div className="card">
-            <IndexTable rows={pageRows} onSelect={setSelectedSeq} />
+            <IndexTable rows={pageRows} onSelect={setSelectedSeq} source={source} />
             <div className="sb-pagination">
               <button className="sb-page-btn" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
                 ← Anterior
@@ -431,7 +464,7 @@ export function RebalancesView({ jobId, cadence, onRerun }: Props) {
       )}
 
       <div className="card-sub sb-rb-foot">
-        Filas en gris: rebalanceo saltado por banda de drift (sin fills). Stops cuenta las salidas fuera de
+        Filas en gris: rebalanceo saltado{tracker ? '' : ' por banda de drift'} (sin fills). Stops cuenta las salidas fuera de
         calendario desde el rebalanceo anterior; su P&amp;L entra en el «P&amp;L realizado» de esa fila.
       </div>
     </div>

@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui';
 import { getErrorMessage } from '@/lib/apiErrors';
 import { fmtDate, fmtMoney, fmtNumber, fmtPct } from '@/lib/format';
+import { exitReasonText, rebalanceReasonText, skipReasonText } from '../reasons';
 import { getEvents } from '../service';
 import { useTrackerStore } from '../store';
 import type { TrackerEvent, TrackerEventType } from '../types';
@@ -26,18 +27,6 @@ const FILTERS: { key: TrackerEventType | null; label: string }[] = [
   { key: 'skip', label: 'Días omitidos' },
   { key: 'error', label: 'Errores' },
 ];
-
-const REBALANCE_REASON: Record<string, string> = {
-  cadence: 'por calendario',
-  version_rebase: 'cambio de versión',
-  initial_materialization: 'materialización inicial',
-};
-
-const SKIP_REASON: Record<string, string> = {
-  empty_universe: 'El universo resolvió vacío',
-  low_coverage: 'Cobertura de datos insuficiente',
-  non_positive_value: 'Valor del portafolio no positivo',
-};
 
 function str(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
@@ -90,8 +79,8 @@ function eventSubtitle(e: TrackerEvent): string {
       if (turnover !== null) parts.push(`turnover ${fmtPct(turnover, 1)}`);
       const total = num(p.total_value);
       if (total !== null) parts.push(fmtMoney(total));
-      const entered = Array.isArray(p.entered) ? p.entered.length : num(p.entered);
-      const exited = Array.isArray(p.exited) ? p.exited.length : num(p.exited);
+      const entered = num(p.entered);
+      const exited = num(p.exited);
       if (entered !== null || exited !== null) {
         parts.push(`${entered ?? 0} entradas / ${exited ?? 0} salidas`);
       }
@@ -113,14 +102,12 @@ function eventSubtitle(e: TrackerEvent): string {
       if (sold !== null) parts.push(`${fmtNumber(sold, 0)} vendidas`);
       const price = num(p.price);
       if (price !== null) parts.push(`@ ${fmtMoney(price)}`);
-      const reason = str(p.reason);
+      const reason = exitReasonText(str(p.reason));
       if (reason) parts.push(`· ${reason}`);
       return parts.join(' ');
     }
-    case 'skip': {
-      const reason = str(p.reason);
-      return (reason && SKIP_REASON[reason]) ?? reason ?? '';
-    }
+    case 'skip':
+      return skipReasonText(str(p.reason)) ?? '';
     case 'error':
       return str(p.error) ?? '';
     default:
@@ -128,18 +115,29 @@ function eventSubtitle(e: TrackerEvent): string {
   }
 }
 
-function TickerChips({ label, value }: { label: string; value: unknown }) {
+/** `payload.stale_priced` del rebalanceo: nombres operados con precio viejo. */
+function stalePricedText(value: unknown): string | null {
   if (!Array.isArray(value) || value.length === 0) return null;
-  return (
-    <div className="trk-event-chips">
-      <span className="trk-date-label">{label}</span>
-      {value.map((t) => (
-        <span className="chip" key={String(t)}>
-          {String(t)}
-        </span>
-      ))}
-    </div>
-  );
+  return value
+    .map((r) => {
+      const row = (r ?? {}) as Record<string, unknown>;
+      const days = num(row.days_behind);
+      return `${str(row.ticker) ?? '—'}${days !== null ? ` (${fmtNumber(days, 0)} días)` : ''}`;
+    })
+    .join(', ');
+}
+
+/** `payload.positions` de un skip `unreconciled_split`: guardado vs replay. */
+function unreconciledText(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  return value
+    .map((r) => {
+      const row = (r ?? {}) as Record<string, unknown>;
+      const stored = num(row.stored);
+      const replay = num(row.replay);
+      return `${str(row.ticker) ?? '—'}: ${stored ?? '—'} guardadas vs ${replay ?? '—'} según el ledger`;
+    })
+    .join(' · ');
 }
 
 function EventDetail({ e }: { e: TrackerEvent }) {
@@ -152,7 +150,9 @@ function EventDetail({ e }: { e: TrackerEvent }) {
   switch (e.event_type) {
     case 'rebalance': {
       const reason = str(p.reason);
-      push('Motivo', reason ? (REBALANCE_REASON[reason] ?? reason) : null);
+      push('Motivo', rebalanceReasonText(reason));
+      push('Llenado al cierre de', str(p.fill_date) ? fmtDate(str(p.fill_date)) : null);
+      push('Con precio viejo', stalePricedText(p.stale_priced));
       const cov = num(p.coverage_pct);
       push('Cobertura', cov !== null ? fmtPct(cov * 100, 1) : null);
       const eligible = num(p.eligible_count);
@@ -168,7 +168,8 @@ function EventDetail({ e }: { e: TrackerEvent }) {
       break;
     }
     case 'exit': {
-      push('Motivo', str(p.reason));
+      push('Motivo', exitReasonText(str(p.reason)));
+      push('Detalle', str(p.detail));
       const pnl = num(p.realized_pnl_pct);
       push('P&L realizado', pnl !== null ? fmtPct(pnl, 2, true) : null);
       break;
@@ -176,6 +177,9 @@ function EventDetail({ e }: { e: TrackerEvent }) {
     case 'skip': {
       const cov = num(p.coverage_pct);
       push('Cobertura', cov !== null ? fmtPct(cov * 100, 1) : null);
+      const band = num(p.drift_band_pct);
+      push('Banda', band !== null ? fmtPct(band * 100, 1) : null);
+      push('Posiciones', unreconciledText(p.positions));
       break;
     }
     case 'error': {
@@ -188,8 +192,6 @@ function EventDetail({ e }: { e: TrackerEvent }) {
 
   return (
     <div className="trk-event-detail" data-testid={`event-detail-${e.event_id}`}>
-      <TickerChips label="Entraron" value={p.entered} />
-      <TickerChips label="Salieron" value={p.exited} />
       {rows.map((r) => (
         <div className="trk-event-detail-row" key={r.label}>
           <span className="trk-date-label">{r.label}</span>
@@ -201,7 +203,7 @@ function EventDetail({ e }: { e: TrackerEvent }) {
           {w}
         </div>
       ))}
-      {rows.length === 0 && warnings.length === 0 && !Array.isArray(p.entered) && (
+      {rows.length === 0 && warnings.length === 0 && (
         <span className="dim" style={{ fontSize: 12 }}>
           Sin detalle adicional.
         </span>

@@ -23,6 +23,7 @@ import type {
   StrategyUpdatedResponse,
   TemplateListItem,
   UniverseSpec,
+  RebalancesSource,
 } from './types';
 
 /** The current user's saved strategies (head + latest spec), newest first.
@@ -346,7 +347,7 @@ export async function getRebalance(jobId: string, seq: number): Promise<Rebalanc
 /** The CSV endpoints are JWT-protected, so a plain `<a href>` would 401: fetch
  *  the blob through the axios client (it carries the token) and hand it to the
  *  browser from memory. */
-async function downloadCsv(path: string, fallbackName: string): Promise<void> {
+export async function downloadCsv(path: string, fallbackName: string): Promise<void> {
   const res = await apiClient.get<Blob>(path, { responseType: 'blob' });
   const disposition = res.headers?.['content-disposition'] as string | undefined;
   triggerDownload(res.data, extractFilename(disposition, fallbackName));
@@ -376,4 +377,15 @@ export async function searchSymbols(q: string, limit = 12): Promise<SymbolSearch
     params: { q, limit },
   });
   return res.data;
+}
+
+/** The builder's «Rebalanceos» source: a finished backtest job. */
+export function backtestRebalancesSource(jobId: string): RebalancesSource {
+  return {
+    kind: 'backtest',
+    getIndex: () => getRebalances(jobId),
+    getDetail: (seq) => getRebalance(jobId, seq),
+    downloadRebalancesCsv: () => downloadRebalancesCsv(jobId),
+    downloadTradesCsv: () => downloadTradesCsv(jobId),
+  };
 }

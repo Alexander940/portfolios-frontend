@@ -1,4 +1,11 @@
 import { apiClient } from '@/lib/axios';
+import { downloadCsv } from '@/features/strategy-builder/service';
+import type {
+  RebalanceDetailOut,
+  RebalancesIndexResponse,
+  RebalancesSource,
+} from '@/features/strategy-builder/types';
+import { exitReasonText, skipReasonText } from './reasons';
 import type {
   BacktestJob,
   DriftResponse,
@@ -177,4 +184,25 @@ export async function createTracker(
     { initial_cash: initialCash },
   );
   return res.data;
+}
+
+/**
+ * Fuente de la sección «Rebalanceos» del tracker (portfolios-backend#360):
+ * las mismas formas que `/backtests/{job_id}/rebalances`, así que la pintan las
+ * vistas del builder. Un tracker sin fotos responde lista vacía (no 409).
+ */
+export function trackerRebalancesSource(strategyId: string): RebalancesSource {
+  const base = `/strategies/${strategyId}/tracker`;
+  return {
+    kind: 'tracker',
+    getIndex: async () =>
+      (await apiClient.get<RebalancesIndexResponse>(`${base}/rebalances`)).data,
+    getDetail: async (seq) =>
+      (await apiClient.get<RebalanceDetailOut>(`${base}/rebalances/${seq}`)).data,
+    downloadRebalancesCsv: () =>
+      downloadCsv(`${base}/rebalances.csv`, `tracker-rebalances-${strategyId}.csv`),
+    downloadTradesCsv: () => downloadCsv(`${base}/trades.csv`, `tracker-trades-${strategyId}.csv`),
+    skipReasonText,
+    exitReasonText,
+  };
 }

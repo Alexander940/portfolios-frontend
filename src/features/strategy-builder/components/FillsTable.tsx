@@ -18,9 +18,11 @@ interface Props {
   initialHeld?: ReadonlyMap<string, number>;
   /** Rows shown before «Ver los N fills» (D4: 10). */
   initialRows?: number;
+  /** Readable text for a reason code (Strategy Tracker); default: the code. */
+  reasonText?: (code: string | null | undefined) => string | null;
 }
 
-export function FillsTable({ fills, curve, initialHeld, initialRows = 10 }: Props) {
+export function FillsTable({ fills, curve, initialHeld, initialRows = 10, reasonText }: Props) {
   // #282: hide the sub-0.5 %-of-book adjustments (entries/exits always show).
   const [hideSmall, setHideSmall] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -74,7 +76,10 @@ export function FillsTable({ fills, curve, initialHeld, initialRows = 10 }: Prop
                 <td className="num">${fmtNum(t.value)}</td>
                 <td className="num dim">${fmtNum(t.cost)}</td>
                 <td data-testid="sb-fill-reason">
-                  {t.reason ? <span className="sb-chip neg">{t.reason}</span> : null}
+                  {t.reason ? (
+                    <span className="sb-chip neg">{reasonText?.(t.reason) ?? t.reason}</span>
+                  ) : null}
+                  {t.detail ? <span className="dim"> {t.detail}</span> : null}
                 </td>
               </tr>
             ))}
