@@ -56,13 +56,36 @@ function ev(
   };
 }
 
+// Motivos que emite el backend (contrastados con `_exit_reasons`,
+// `apply_stop_losses` y los caminos de skip de `rebalance_portfolio`).
+const SKIP_TEXT: Record<string, string> = {
+  empty_universe: 'El universo resolvió vacío',
+  low_coverage: 'Cobertura de datos insuficiente',
+  non_positive_value: 'Valor del portafolio no positivo',
+  within_band: 'Ningún peso se salió de la banda',
+  unreconciled_split: 'Split sin reconciliar en el libro',
+};
+const EXIT_TEXT: Record<string, string> = {
+  fell_out_of_top_n: 'Quedó fuera del ranking',
+  left_filters: 'Dejó de cumplir los filtros',
+  left_hold_filters: 'Dejó de cumplir los filtros de permanencia',
+  left_universe: 'Salió del universo',
+  pending_deal: 'Adquisición anunciada',
+  stale_price_feed: 'Sin precio reciente',
+  stop_loss: 'Stop loss',
+  trailing_stop_atr: 'Trailing stop',
+};
+
 const ALL_EVENTS = [
   ev('ev-r1', 'rebalance', null, {
     reason: 'cadence',
     turnover_pct: '12.5',
     total_value: '101234.56',
-    entered: ['NVDA', 'AMD'],
-    exited: ['INTC'],
+    // el backend manda CONTEOS (strategy_tracker_service.rebalance_portfolio)
+    entered: 2,
+    exited: 1,
+    fill_date: '2026-06-30',
+    stale_priced: [{ ticker: 'OLDX', price_date: '2026-06-18', days_behind: 12 }],
     coverage_pct: '0.93',
     eligible_count: 48,
     data_as_of: '2026-07-01',
@@ -82,12 +105,13 @@ const ALL_EVENTS = [
   ev('ev-x1', 'exit', 'INTC', {
     shares_sold: '120',
     price: '21.10',
-    reason: 'Dejó de pasar los filtros',
+    reason: 'left_filters',
+    detail: 'rating >= 1',
     realized_pnl_pct: '-4.20',
   }),
   ev('ev-s1', 'skip', null, { reason: 'empty_universe', coverage_pct: '0.10' }),
   ev('ev-er1', 'error', null, { error: 'FMP timeout al pedir precios' }),
-  ev('ev-r2', 'rebalance', null, { reason: 'version_rebase', entered: [], exited: [] }, '2026-06-15'),
+  ev('ev-r2', 'rebalance', null, { reason: 'version_rebase', entered: 0, exited: 0 }, '2026-06-15'),
   ev('ev-r3', 'rebalance', null, { reason: 'initial_materialization' }, '2026-06-01'),
   ev('ev-e3', 'enter', 'MSFT', { shares: 70, price: '480.00', weight_pct: '35.0' }, '2026-06-01'),
   ev('ev-e4', 'enter', 'AAPL', { shares: 200, price: '180.00', weight_pct: '40.0' }, '2026-06-01'),
@@ -245,14 +269,15 @@ test.describe('Journal de eventos (#11)', () => {
     const journal = page.getByTestId('events-journal');
     await expect(journal).toBeVisible();
 
-    // Rebalanceo: chips de tickers + motivo + cobertura (fracción → %)
+    // Rebalanceo: motivo + cierre de llenado + precios viejos + cobertura (fracción → %)
     await journal.getByTestId('event-ev-r1').getByRole('button').click();
     const rebDetail = page.getByTestId('event-detail-ev-r1');
     await expect(rebDetail).toBeVisible();
-    await expect(rebDetail).toContainText('NVDA');
-    await expect(rebDetail).toContainText('AMD');
-    await expect(rebDetail).toContainText('INTC');
     await expect(rebDetail).toContainText('por calendario');
+    await expect(rebDetail).toContainText('Jun 30, 2026');
+    await expect(rebDetail).toContainText('OLDX');
+    await expect(rebDetail).toContainText('12 días');
+    await expect(rebDetail.locator('.trk-event-chips')).toHaveCount(0);
     await expect(rebDetail).toContainText('93.0%');
 
     // Enter enriquecido (backend#52): rank + score con nombre del campo
@@ -270,7 +295,66 @@ test.describe('Journal de eventos (#11)', () => {
 
     // Exit: P&L realizado con signo
     await journal.getByTestId('event-ev-x1').getByRole('button').click();
-    await expect(page.getByTestId('event-detail-ev-x1')).toContainText('-4.20%');
+    const x1Detail = page.getByTestId('event-detail-ev-x1');
+    await expect(x1Detail).toContainText('-4.20%');
+    await expect(x1Detail).toContainText('Dejó de cumplir los filtros');
+    await expect(x1Detail).toContainText('rating >= 1');
+  });
+
+  test('cada motivo de skip y de salida que emite el backend tiene texto (#363)', async ({
+    page,
+  }) => {
+    // excepciones de la página (las peticiones sin mock de otras secciones
+    // escriben en consola y no cuentan)
+    const pageErrors: string[] = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    const events = [
+      ...Object.keys(SKIP_TEXT).map((reason, i) =>
+        ev(`sk-${i}`, 'skip', null, {
+          reason,
+          ...(reason === 'within_band' ? { drift_band_pct: 0.05 } : {}),
+          ...(reason === 'unreconciled_split'
+            ? {
+                fill_date: '2026-06-30',
+                positions: [{ ticker: 'SCCO', stored: 24, replay: 24.288 }],
+              }
+            : {}),
+        }),
+      ),
+      ...Object.keys(EXIT_TEXT).map((reason, i) =>
+        ev(`ex-${i}`, 'exit', `T${i}`, { shares_sold: 10, price: '20.00', reason }),
+      ),
+      ev('ex-unknown', 'exit', 'ZZZ', { shares_sold: 1, price: '1.00', reason: 'motivo_nuevo' }),
+    ];
+    await seedAuth(page);
+    await mockApi(page, events);
+    await page.goto(DETAIL_URL);
+    const journal = page.getByTestId('events-journal');
+    await expect(journal).toBeVisible();
+
+    await journal.getByRole('button', { name: 'Días omitidos' }).click();
+    for (const [i, text] of Object.values(SKIP_TEXT).entries()) {
+      await expect(journal.getByTestId(`event-sk-${i}`)).toContainText(text);
+    }
+    const splitIdx = Object.keys(SKIP_TEXT).indexOf('unreconciled_split');
+    await journal.getByTestId(`event-sk-${splitIdx}`).getByRole('button').click();
+    const splitDetail = page.getByTestId(`event-detail-sk-${splitIdx}`);
+    await expect(splitDetail).toContainText('SCCO');
+    await expect(splitDetail).toContainText('24.288');
+    const bandIdx = Object.keys(SKIP_TEXT).indexOf('within_band');
+    await journal.getByTestId(`event-sk-${bandIdx}`).getByRole('button').click();
+    await expect(page.getByTestId(`event-detail-sk-${bandIdx}`)).toContainText('5.0%');
+
+    await journal.getByRole('button', { name: 'Salidas' }).click();
+    for (const [i, text] of Object.values(EXIT_TEXT).entries()) {
+      await expect(journal.getByTestId(`event-ex-${i}`)).toContainText(text);
+      await expect(journal.getByTestId(`event-ex-${i}`)).not.toContainText(
+        Object.keys(EXIT_TEXT)[i],
+      );
+    }
+    // motivo desconocido: se muestra el código, sin romper
+    await expect(journal.getByTestId('event-ex-unknown')).toContainText('motivo_nuevo');
+    expect(pageErrors).toEqual([]);
   });
 
   test('empty state por filtro sin resultados', async ({ page }) => {
