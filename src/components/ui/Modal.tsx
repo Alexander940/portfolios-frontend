@@ -13,6 +13,8 @@ const sizeStyles = {
   xl: 'max-w-xl',
   '2xl': 'max-w-3xl',
   '4xl': 'max-w-5xl',
+  /** Tablero ancho (modal de ticker, portfolios-backend#369): 1240 px máx. */
+  board: 'max-w-[1240px]',
 };
 
 interface ModalProps {
@@ -28,6 +30,14 @@ interface ModalProps {
   children: ReactNode;
   /** Modal size variant */
   size?: keyof typeof sizeStyles;
+  /**
+   * Custom header content. Replaces the default title/description block (the
+   * close button stays); `title` is then used only as the dialog's accessible
+   * name (`aria-label`).
+   */
+  header?: ReactNode;
+  /** Classes for the scrollable content area (default: `p-6`). */
+  bodyClassName?: string;
   /** Whether clicking the backdrop closes the modal (default: true) */
   closeOnBackdrop?: boolean;
   /** Whether pressing Escape closes the modal (default: true) */
@@ -53,6 +63,8 @@ export function Modal({
   description,
   children,
   size = 'md',
+  header,
+  bodyClassName = 'p-6',
   closeOnBackdrop = true,
   closeOnEscape = true,
 }: ModalProps) {
@@ -145,8 +157,9 @@ export function Modal({
         ref={modalRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
+        aria-labelledby={header ? undefined : titleId}
+        aria-label={header ? title : undefined}
+        aria-describedby={header ? undefined : descriptionId}
         className={`
           relative z-10 w-full ${sizeStyles[size]}
           max-h-[90vh] flex flex-col
@@ -159,7 +172,14 @@ export function Modal({
         `}
       >
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200 shrink-0">
+        <div
+          className={`flex justify-between p-6 border-b border-gray-200 shrink-0 ${
+            header ? 'items-start gap-4' : 'items-center'
+          }`}
+        >
+          {header ? (
+            <div className="min-w-0 flex-1">{header}</div>
+          ) : (
           <div>
             <h2
               id={titleId}
@@ -176,11 +196,12 @@ export function Modal({
               </p>
             )}
           </div>
+          )}
           <button
             type="button"
             onClick={onClose}
             className="
-              p-2 rounded-lg text-gray-400
+              shrink-0 p-2 rounded-lg text-gray-400
               hover:text-gray-600 hover:bg-gray-100
               focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:ring-offset-2
               transition-colors
@@ -192,7 +213,7 @@ export function Modal({
         </div>
 
         {/* Content (scrolls when taller than the viewport-capped panel) */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-6">
+        <div className={`flex-1 min-h-0 overflow-y-auto ${bodyClassName}`}>
           {children}
         </div>
       </div>
