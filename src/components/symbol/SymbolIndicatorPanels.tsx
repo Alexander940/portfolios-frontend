@@ -300,9 +300,9 @@ function renderValue(row: PanelRow, s: SymbolSnapshot): Rendered {
       );
     }
     case 'deal': {
-      const pending = bool(s, row.field);
-      if (pending === null) return plain(DASH);
-      if (!pending) return plain('No');
+      // Un símbolo sin ningún deal llega con `pending_deal: null` (el LEFT JOIN
+      // del screener no encuentra fila): es «No», no un dato ausente.
+      if (bool(s, row.field) !== true) return plain('No');
       return plain(
         <Sans>
           <DealBadge deal={dealFromSnapshot(s)} />

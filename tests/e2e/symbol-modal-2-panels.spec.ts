@@ -486,6 +486,11 @@ test('sin deal pendiente la fila dice «No» y no hay badge (O16)', async ({ pag
   await expect(dialog.getByTestId('symbol-indicator-panels').getByTestId('deal-badge')).toHaveCount(0);
 });
 
+test('símbolo sin ningún deal (pending_deal null) también dice «No» (O16)', async ({ page }) => {
+  const dialog = await openWith(page, { pending_deal: null });
+  await expect(row(dialog, 'pending_deal').value).toHaveText('No');
+});
+
 test('cargando: esqueleto de ocho paneles; con el snapshot llegan las filas', async ({ page }) => {
   await seedAuth(page);
   const handle = await mockApi(page, SNAPSHOT);
