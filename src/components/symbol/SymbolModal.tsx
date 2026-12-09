@@ -7,6 +7,7 @@ import {
   type SymbolSnapshot,
 } from '@/services/symbolService';
 import { SymbolHeader } from './SymbolHeader';
+import { SymbolIndicatorPanels } from './SymbolIndicatorPanels';
 import { SymbolKeyTiles, type SnapshotStatus } from './SymbolKeyTiles';
 import { SymbolPriceChart } from './SymbolPriceChart';
 import { DEFAULT_PERIOD, type Period } from './symbolPeriods';
@@ -41,13 +42,13 @@ function firstText(...candidates: (string | null | undefined)[]): string | null 
 }
 
 /**
- * Modal de ticker — parte superior del tablero (portfolios-backend#369):
- * cabecera con precio y cambio del día, gráfico compacto y las seis tarjetas
- * clave.
+ * Modal de ticker — tablero (portfolios-backend#369, #370): cabecera con precio
+ * y cambio del día, gráfico compacto, las seis tarjetas clave y, debajo, los
+ * ocho paneles con todos los indicadores.
  *
  * Dos peticiones independientes, en paralelo al abrir:
- * - `GET /symbols/{id}/snapshot` alimenta la cabecera y las tarjetas; se repide
- *   solo con «Reintentar».
+ * - `GET /symbols/{id}/snapshot` alimenta la cabecera, las tarjetas y los
+ *   paneles; se repide solo con «Reintentar».
  * - `GET /symbols/{id}/prices?period=` alimenta el gráfico; se repide al
  *   cambiar de periodo, sin tocar el snapshot.
  *
@@ -163,6 +164,9 @@ export function SymbolModal({
           snapshot={snap}
           onRetry={() => setSnapshotAttempt((n) => n + 1)}
         />
+      </div>
+      <div className="mt-4 empty:hidden">
+        <SymbolIndicatorPanels status={snapshotStatus} snapshot={snap} />
       </div>
     </Modal>
   );

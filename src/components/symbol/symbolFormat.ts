@@ -126,3 +126,79 @@ export function fmtAxisPrice(value: Numeric): string {
   const n = toNum(value);
   return n === null ? '' : `$${n.toFixed(0)}`;
 }
+
+/* ------------------------------------------------------------------ *
+ * Formatos de los paneles de indicadores (portfolios-backend#370)
+ * ------------------------------------------------------------------ */
+
+/** `fixed` sin el "-0.00" de un valor que redondea a cero. */
+function fixedNoNegZero(n: number, decimals: number): string {
+  const text = fixed(n, decimals);
+  return toNum(text.replace(/,/g, '')) === 0 ? fixed(0, decimals) : text;
+}
+
+/** "1,234"; «—» si falta. */
+export function fmtInteger(value: Numeric): string {
+  const n = toNum(value);
+  return n === null ? DASH : fixedNoNegZero(Math.round(n), 0);
+}
+
+/**
+ * Porcentaje de un valor que YA está en porcentaje (−7.8 → "-7.80%").
+ * Con `signed`, los positivos llevan "+". «—» si falta.
+ */
+export function fmtPercent(value: Numeric, signed = false, decimals = 2): string {
+  const n = toNum(value);
+  if (n === null) return DASH;
+  return `${signed ? fmtSigned(n, decimals) : fixedNoNegZero(n, decimals)}%`;
+}
+
+/** Fracción → número en porcentaje (0.37 → 37); `null` si falta. */
+export function fractionToPct(value: Numeric): number | null {
+  const n = toNum(value);
+  return n === null ? null : n * 100;
+}
+
+/** Porcentaje de un valor guardado como FRACCIÓN (0.37 → "37.00%"). */
+export function fmtPercentFromFraction(value: Numeric, signed = false, decimals = 2): string {
+  return fmtPercent(fractionToPct(value), signed, decimals);
+}
+
+/** Puntos porcentuales con signo: 16 → "+16.0 pp"; «—» si falta. */
+export function fmtPoints(value: Numeric, decimals = 1): string {
+  const n = toNum(value);
+  return n === null ? DASH : `${fmtSigned(n, decimals)} pp`;
+}
+
+/** Múltiplo: 32.5 → "32.50x"; «—» si falta. */
+export function fmtMultiple(value: Numeric, decimals = 2): string {
+  const n = toNum(value);
+  return n === null ? DASH : `${fixedNoNegZero(n, decimals)}x`;
+}
+
+/** "Sí" / "No"; «—» si falta. */
+export function fmtBool(value: boolean | null | undefined): string {
+  if (value === null || value === undefined) return DASH;
+  return value ? 'Sí' : 'No';
+}
+
+/** USD absolutos abreviados: "$3.50T" / "$850.00M" / "-$1.20B"; «—» si falta. */
+export function fmtCompactUsd(value: Numeric): string {
+  const n = toNum(value);
+  if (n === null) return DASH;
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(2)}K`;
+  return `${sign}$${abs.toFixed(2)}`;
+}
+
+/** Signo de un valor ya redondeado a `decimals` (un −0.001 % no es rojo). */
+export function signOf(value: Numeric, decimals = 2): Direction | 'none' {
+  const n = toNum(value);
+  if (n === null) return 'none';
+  const rounded = toNum(n.toFixed(decimals)) ?? 0;
+  return rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat';
+}
