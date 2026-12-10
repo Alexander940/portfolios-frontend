@@ -247,7 +247,11 @@ export function BuilderForm({
         <Section
           num="2"
           title="Investment universe"
-          sub={isBasket ? 'Basket, exclusions, additional rules' : 'Instrument, country, size, exclusions, additional rules'}
+          sub={
+            isBasket
+              ? 'Basket, sector, exclusions, additional rules'
+              : 'Instrument, country, size, sector, exclusions, additional rules'
+          }
           open={open[2]}
           onToggle={() => toggleSection(2)}
         >
@@ -403,7 +407,7 @@ export function BuilderForm({
           <div className="sb-field">
             <div className="sb-field-label">
               Additional rules{' '}
-              <Tip text="Fundamental / performance filters that CONSTRAIN the universe — they shape which names are eligible and the sector weighting base. Evaluated point-in-time at each rebalance." />
+              <Tip text="Fundamental / performance filters that CONSTRAIN the universe — they shape which names are eligible and the sector weighting base. Filter by sector here too (Add a filter → Sector), alone or inside an OR group. Evaluated point-in-time at each rebalance." />
             </div>
             <FundamentalFilterGroup
               section="universe"

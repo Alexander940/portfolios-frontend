@@ -364,17 +364,20 @@ export const LAYER3_OPTIONS: { k: Layer3Method; n: string; d: string }[] = [
   { k: 'market_cap', n: 'Market-cap weighted', d: 'Bigger names get more of their sector (point-in-time market cap).' },
 ];
 
+// Fallback for the sector multiselect when GET /screener/options fails — the 11
+// FMP sector names the backend and the DB use (`FMP_SECTORS` in the backend's
+// app/services/sector_taxonomy.py), NOT GICS names (#376).
 export const SECTORS_LIST = [
-  'Technology',
-  'Healthcare',
-  'Financials',
-  'Consumer Discretionary',
-  'Consumer Staples',
+  'Basic Materials',
   'Communication Services',
-  'Industrials',
+  'Consumer Cyclical',
+  'Consumer Defensive',
   'Energy',
-  'Materials',
+  'Financial Services',
+  'Healthcare',
+  'Industrials',
   'Real Estate',
+  'Technology',
   'Utilities',
 ];
 
