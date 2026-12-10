@@ -171,10 +171,10 @@ export type BooleanFieldKey =
    *  backtest and accepts it in live tracking. */
   | 'exclude_pending_deals';
 
-/** Multiselect (sym) classification fields. `country` is omitted (the universe is
- *  locked to US); `sector` is offered only in the Selection-rules section because
- *  the universe already has a dedicated single-sector control. Current-only
- *  (the symbols table is not historized) — a documented PIT caveat. */
+/** Multiselect (sym) classification fields. `sector` and `exchange` are offered
+ *  in all three sections (#375: the universe sector is an ordinary Additional-
+ *  rules row). Current-only (the symbols table is not historized) — a
+ *  documented PIT caveat. */
 /** `country` / `market_cap_category` are catalog rows ONLY in the hold
  *  conditions (#310): in the universe they have dedicated controls (country is
  *  locked to US, company size is the bucket picker), but `hold_filters` is a
@@ -1083,8 +1083,8 @@ export interface BuilderConfig {
   // the universe + selection filters). They map into spec.hold_filters.
   holdFilters: RuleEntry[];
   // universe (PIT-safe). rating / trend_strength / smart_momentum have no
-  // dedicated knobs since issue #98 — they are ordinary catalog filters now.
-  sector: string; // '' = all
+  // dedicated knobs since issue #98, nor sector since #375 — they are ordinary
+  // catalog filters (Additional-rules rows) now.
   // entry / exit (the real 8 trade-state knobs, friendly subset shown)
   minEr: number; // min_er 0..1
   useTrailStop: boolean;

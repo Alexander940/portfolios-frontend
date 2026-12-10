@@ -77,9 +77,9 @@ export interface ScreenerFilterDef {
   /** For type 'multiselect' with a closed, known value set (not from
    *  /screener/options): the values offered verbatim. */
   staticOptions?: readonly string[];
-  /** Sections this filter may be added in (default: all three). `sector` is not a
-   *  universe row (the dedicated universe sector control owns it); `country` and
-   *  `market_cap_category` are hold-only rows for the same reason. */
+  /** Sections this filter may be added in (default: all three). `country` and
+   *  `market_cap_category` are hold-only rows: the universe edits them with
+   *  dedicated controls (country locked to US, the company-size picker). */
   sections?: FilterSection[];
   /** For type 'boolean': only a True value is meaningful (the backend gates on
    *  truthiness, so =False is a no-op). The modal renders an on/off, not Yes/No. */
@@ -192,11 +192,11 @@ export const SCREENER_FILTERS: ScreenerFilterDef[] = [
   // Date-range (alias ade). NULL out of cycle → implicitly excludes out-of-cycle names.
   { key: 'bull_cycle_origin_date', label: 'Bull cycle origin date', type: 'daterange', hint: 'Date the current bull cycle started (NULL out of cycle, so this excludes out-of-cycle names).', category: 'Cycle & Trade' },
   // Multiselect (alias sym; current-only classification — a documented PIT caveat).
-  // `exchange` is clean in both sections; `sector` is Selection-rules-only (the
-  // universe already has a dedicated single-sector control). `country` is omitted
-  // (universe is locked to US).
+  // `exchange` and `sector` are offered in all three sections (#375: the
+  // universe sector is an ordinary Additional-rules row, multi-value and usable
+  // inside an OR group). `country` is omitted (universe is locked to US).
   { key: 'exchange', label: 'Exchange', type: 'multiselect', optionsKey: 'exchanges', hint: 'Listing exchange (e.g. NASDAQ, NYSE). Classification is current-only (not point-in-time).', category: 'Classification' },
-  { key: 'sector', label: 'Sector', type: 'multiselect', optionsKey: 'sectors', sections: ['selection', 'hold'], hint: 'GICS / FMP sector. Not an Additional rule — the universe already has its own sector control. Current-only classification.', category: 'Classification' },
+  { key: 'sector', label: 'Sector', type: 'multiselect', optionsKey: 'sectors', hint: 'GICS / FMP sector. As an Additional rule it narrows the universe and therefore the Layer-1 sector weighting base. Classification is current-only (not point-in-time).', category: 'Classification' },
   // Hold-conditions-only rows (#310): the universe edits these with dedicated
   // controls (country locked to US, the company-size picker), so they are not
   // offered as universe/selection rows — but `hold_filters` is its own screen
@@ -406,7 +406,6 @@ export const DEFAULT_CONFIG: BuilderConfig = {
   additionalRules: [],
   selectionFilters: [],
   holdFilters: [],
-  sector: '',
   minEr: 0.3,
   useTrailStop: true,
   trailAtrMult: 3,
@@ -463,6 +462,7 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
     minRating?: number;
     minTrendStrength?: number | '';
     minMomentum?: number | '';
+    sector?: unknown;
   };
   // Legacy migration: the old single `fundamentals` array (which mapped into the
   // universe) becomes `additionalRules` — the same universe-constraining semantics.
@@ -486,6 +486,19 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
     ) {
       additionalRules = [...additionalRules, { key, type: 'range', min: v, max: '' }];
     }
+  }
+  // Legacy single-sector control (#375): a draft saved before the sector became
+  // a universe catalog row carries `sector: 'Technology'` → the equivalent
+  // multiselect row (unless one is already there). The prop is stripped below.
+  if (
+    typeof saved.sector === 'string' &&
+    saved.sector !== '' &&
+    !additionalRules.some((f) => !isFilterGroup(f) && f.key === 'sector')
+  ) {
+    additionalRules = [
+      ...additionalRules,
+      { key: 'sector', type: 'multiselect', values: [saved.sector] },
+    ];
   }
   const selectionFilters = Array.isArray(saved.selectionFilters) ? saved.selectionFilters : [];
   // #310: configs saved before the hold conditions have no key → none.
@@ -541,13 +554,15 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
   delete rec.minRating;
   delete rec.minTrendStrength;
   delete rec.minMomentum;
+  delete rec.sector;
   return out;
 }
 
 /** Convert one filter's value into a `[key, value]` screen entry, dispatched on
  *  the catalog `type` (range % margins stored ÷100, boolean, multiselect
  *  (string[]), daterange) — or `null` when the filter is out-of-section
- *  (a safety net for the sector selection-only rule) or carries no effective
+ *  (a safety net for the section-restricted rows, e.g. the hold-only
+ *  `country` / `market_cap_category`) or carries no effective
  *  constraint. The single conversion both `addFilters` (a flat screen) and an
  *  OR group's per-option mini-screen build from. */
 function filterToEntry(
@@ -690,10 +705,9 @@ function addRuleEntries(target: UniverseSpec, rules: RuleEntry[], section: Filte
 export function buildUniverse(cfg: BuilderConfig): UniverseSpec {
   // #296: a basket REPLACES the base universe — it defines country and
   // instrument, so neither `country` nor `market_cap_category` is emitted;
-  // sector / exclusions / additional rules still AND on top of it.
+  // exclusions / additional rules (incl. a sector row) still AND on top of it.
   if (cfg.universeSource === 'basket') {
     const universe: UniverseSpec = cfg.basketId ? { basket_id: cfg.basketId } : {};
-    if (cfg.sector) universe.sector = [cfg.sector];
     if (cfg.excluded.length) universe.exclude = cfg.excluded.map((e) => e.symbolId);
     addRuleEntries(universe, cfg.additionalRules, 'universe');
     return universe;
@@ -702,7 +716,6 @@ export function buildUniverse(cfg: BuilderConfig): UniverseSpec {
   // including rating / smart_momentum / trend_strength since issue #98 — is
   // opt-in via the filter rows: strategies carry no default filters.
   const universe: UniverseSpec = { country: ['US'] };
-  if (cfg.sector) universe.sector = [cfg.sector];
   if (cfg.companySizes.length) universe.market_cap_category = cfg.companySizes;
   if (cfg.excluded.length) universe.exclude = cfg.excluded.map((e) => e.symbolId);
   addRuleEntries(universe, cfg.additionalRules, 'universe');
@@ -951,8 +964,9 @@ export function cfgToSpec(cfg: BuilderConfig): StrategySpec {
  *  catalog `type` (% range margins re-multiplied ×100; bool/multiselect/daterange
  *  reconstructed as-is — NOT coerced through the numeric range path, which would
  *  NaN a date string and drop bool/list values). `section` skips catalog fields not
- *  offered there (so a universe screen never reconstructs the selection-only
- *  `sector` into Additional rules, where the dedicated control owns it). */
+ *  offered there (so a universe screen never reconstructs the hold-only
+ *  `country` / `market_cap_category` into Additional rules, where their
+ *  dedicated controls own them). */
 function screenToFilters(
   fields: Record<string, unknown>,
   section: FilterSection,
@@ -1046,7 +1060,6 @@ export function specToConfig(spec: StrategySpec, name: string): BuilderConfig {
     additionalRules,
     selectionFilters,
     holdFilters,
-    sector: u.sector?.[0] ?? '',
     minEr: ee?.min_er ?? DEFAULT_CONFIG.minEr,
     useTrailStop: ee?.use_trail_stop ?? DEFAULT_CONFIG.useTrailStop,
     trailAtrMult: ee?.trail_atr_mult ?? DEFAULT_CONFIG.trailAtrMult,
