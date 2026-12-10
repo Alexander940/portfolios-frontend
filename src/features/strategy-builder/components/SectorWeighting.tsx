@@ -14,6 +14,7 @@ import type {
   UniverseSpec,
 } from '../types';
 import { useResolveSectors } from '../hooks/useResolveSectors';
+import { clearSectorOrphans, findSectorOrphans, formatSectorOrphan } from '../sectorOrphans';
 import { Tip } from './formBits';
 
 const ALPHA_WINDOWS: AlphaWindow[] = ['3m', '6m', '12m'];
@@ -99,8 +100,16 @@ export function SectorWeighting({
     else next[sector] = Math.min(pct, 100);
     onChange({ sectorCaps: next });
   };
-  const netTilt = Object.values(sectorDeltas).reduce((a, b) => a + b, 0);
-  const nCaps = Object.keys(sectorCaps).length;
+  // The rows the user sees, or null while there is nothing to compare against
+  // (loading with no data yet, error, collapsed) — null never yields orphans,
+  // so tilts don't flash as "not in the universe" while it resolves (#377).
+  const resolved = data && !error ? sectors.map((s) => s.sector) : null;
+  const orphans = findSectorOrphans(resolved, sectorDeltas, sectorCaps);
+  // Footer totals count only the rendered rows; an orphaned tilt/cap is listed
+  // in the notice below the table instead of silently inflating them.
+  const visibleDeltas = sectors.filter((s) => sectorDeltas[s.sector] != null);
+  const netTilt = visibleDeltas.reduce((a, s) => a + sectorDeltas[s.sector], 0);
+  const nCaps = sectors.filter((s) => sectorCaps[s.sector] != null).length;
 
   return (
     <div className="sb-layers">
@@ -293,8 +302,8 @@ export function SectorWeighting({
               <div className="sb-sw-foot">
                 <span>
                   Net tilt {netTilt > 0 ? '+' : ''}
-                  {netTilt}% across {Object.keys(sectorDeltas).length} sector
-                  {Object.keys(sectorDeltas).length === 1 ? '' : 's'}
+                  {netTilt}% across {visibleDeltas.length} sector
+                  {visibleDeltas.length === 1 ? '' : 's'}
                   {nCaps > 0 && (
                     <>
                       {' · '}
@@ -305,6 +314,25 @@ export function SectorWeighting({
                 <span className="dim">renormalized to 100% at run time</span>
               </div>
             </>
+          )}
+          {/* Below the table, and also under the empty-universe note: a tilt or cap
+              on a sector the resolved universe no longer has is invisible otherwise. */}
+          {enabled && orphans.length > 0 && (
+            <div className="sb-sector-orphans" data-testid="sb-sector-orphans">
+              <Icon name="warn" size={13} />
+              <span>
+                Not in the current universe: {orphans.map(formatSectorOrphan).join(', ')}{' '}
+                <Tip text="These sectors have a tilt or a cap but are not among the sectors of the universe resolved today, so the table does not show them. They are still saved with the strategy until you clear them." />
+              </span>
+              <button
+                type="button"
+                className="sb-link"
+                data-testid="sb-sector-orphans-clear"
+                onClick={() => onChange(clearSectorOrphans(resolved, sectorDeltas, sectorCaps))}
+              >
+                Clear
+              </button>
+            </div>
           )}
         </div>
       </div>
