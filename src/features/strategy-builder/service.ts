@@ -6,6 +6,7 @@ import type {
   AlphaWindow,
   BacktestStatusResponse,
   BacktestSubmitResponse,
+  ComparisonFieldsCatalog,
   Layer1Spec,
   RebalanceDetailOut,
   RebalancesIndexResponse,
@@ -101,6 +102,14 @@ export async function getStrategy(
   signal?: AbortSignal,
 ): Promise<StrategyDetailResponse> {
   const res = await apiClient.get<StrategyDetailResponse>(`/strategies/${strategyId}`, { signal });
+  return res.data;
+}
+
+/** Which fields a comparison can put side by side (#384): unit groups plus
+ *  the fields that only go against a number. Static per backend deploy —
+ *  cache it (`hooks/useComparisonFields`), don't refetch per render. */
+export async function getComparisonFields(): Promise<ComparisonFieldsCatalog> {
+  const res = await apiClient.get<ComparisonFieldsCatalog>('/strategies/comparison-fields');
   return res.data;
 }
 
