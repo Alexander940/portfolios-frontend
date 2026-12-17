@@ -6,6 +6,7 @@ import { useScreenerOptions } from '@/features/screener';
 
 import {
   FILTER_CATEGORIES,
+  formatComparison,
   formatFilterValue,
   formatRange,
   isEmptyFilter,
@@ -16,8 +17,9 @@ import {
   type FilterSection,
   type ScreenerFilterDef,
 } from '../mapping';
-import { isFilterGroup, isOpaqueEntry } from '../types';
+import { isCatalogFilter, isComparisonRule, isFilterGroup, isOpaqueEntry } from '../types';
 import type {
+  ComparisonRule,
   FilterGroup,
   FilterOption,
   FundamentalFilter,
@@ -61,9 +63,10 @@ const DISSOLVE_BLOCKED =
 
 /** Whether an alternative carries any read-only (opaque) entry. */
 const hasOpaque = (opt: FilterOption): boolean => opt.some(isOpaqueEntry);
-/** The editable entries of alternatives that passed `hasOpaque` = false. */
-const asLoose = (opts: FilterOption[]): FundamentalFilter[] =>
-  opts.flat().filter((e): e is FundamentalFilter => !isOpaqueEntry(e));
+/** The entries of alternatives that passed `hasOpaque` = false, as loose rows
+ *  (a comparison — #387 — is a valid loose rule too). */
+const asLoose = (opts: FilterOption[]): (FundamentalFilter | ComparisonRule)[] =>
+  opts.flat().filter((e): e is FundamentalFilter | ComparisonRule => !isOpaqueEntry(e));
 
 /** Un grupo OR a medio construir. Vive SOLO en el estado del componente, nunca
  *  en `rules`: un `FilterGroup` con menos de 2 alternativas es irrepresentable
@@ -94,7 +97,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
   // Cached option lists for multiselect fields (countries/exchanges/sectors).
   const { options } = useScreenerOptions();
 
-  const looseRules = rules.filter((r): r is FundamentalFilter => !isFilterGroup(r));
+  const looseRules = rules.filter(isCatalogFilter);
   const looseKeys = new Set(looseRules.map((f) => f.key));
   // Only LOOSE keys collide (they write into the same flat screen object) — a
   // key already used inside a group's own alternative is a different,
@@ -118,7 +121,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
     rules.findIndex((r) => isFilterGroup(r) && r.id === groupId);
 
   const removeLoose = (key: ScreenerFieldKey) => {
-    onChange(rules.filter((r) => isFilterGroup(r) || r.key !== key));
+    onChange(rules.filter((r) => !isCatalogFilter(r) || r.key !== key));
     setSelected((s) => {
       if (!s.has(key)) return s;
       const next = new Set(s);
@@ -137,7 +140,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
       return;
     }
     if (looseKeys.has(next.key)) {
-      onChange(rules.map((r) => (!isFilterGroup(r) && r.key === next.key ? next : r)));
+      onChange(rules.map((r) => (isCatalogFilter(r) && r.key === next.key ? next : r)));
     } else {
       onChange([...rules, next]);
     }
@@ -158,7 +161,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
   const groupSelected = () => {
     if (selected.size < 2) return;
     const toGroup = looseRules.filter((f) => selected.has(f.key));
-    const rest = rules.filter((r) => isFilterGroup(r) || !selected.has(r.key));
+    const rest = rules.filter((r) => !isCatalogFilter(r) || !selected.has(r.key));
     const group: FilterGroup = { id: newGroupId(), options: toGroup.map((f) => [f]) };
     onChange([...rest, group]);
     setSelected(new Set());
@@ -286,7 +289,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
     if (editing.kind === 'draft') return draft?.[editing.index] ?? null;
     const group = rules.find((r): r is FilterGroup => isFilterGroup(r) && r.id === editing.groupId);
     const entry = group?.options[editing.index]?.[editing.field];
-    return entry && !isOpaqueEntry(entry) ? entry : null;
+    return entry && isCatalogFilter(entry) ? entry : null;
   })();
   const editingExists = editing
     ? editing.kind === 'loose'
@@ -319,7 +322,15 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
                   setEditing({ kind: 'option', groupId: rule.id, index: -1, field: -1, key })
                 }
                 onRemoveOption={(index) => removeOption(rule.id, index)}
+                onRemoveField={(index, field) => removeField(rule.id, index, field)}
                 onUngroup={() => ungroup(rule)}
+              />
+            ) : isComparisonRule(rule) ? (
+              // #387: shown read-only until the comparison editor (#388).
+              <ComparisonChip
+                key={rule.id}
+                rule={rule}
+                onRemove={() => onChange(rules.filter((r) => r !== rule))}
               />
             ) : (
               <SelectableFilterChip
@@ -589,6 +600,38 @@ function OpaqueField({ entry, first }: { entry: OpaqueEntry; first: boolean }) {
   );
 }
 
+/** A comparison (#387), read-only: its text and a remove button. Editing comes
+ *  with #388. */
+function ComparisonChip({ rule, onRemove }: { rule: ComparisonRule; onRemove: () => void }) {
+  return (
+    <span
+      className="sb-comparison-chip"
+      data-testid="sb-comparison"
+      data-comparison-left={rule.left}
+      title="Comparison: read-only here. It is kept unchanged when you save."
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '3px 4px 3px 10px',
+        border: '1px dashed var(--c-accent)',
+        borderRadius: 100,
+        fontSize: 12,
+      }}
+    >
+      <span>{formatComparison(rule)}</span>
+      <button
+        type="button"
+        aria-label={`Remove comparison ${formatComparison(rule)}`}
+        onClick={onRemove}
+        style={{ padding: 4, border: 0, background: 'none', cursor: 'pointer', color: 'inherit' }}
+      >
+        <X size={11} />
+      </button>
+    </span>
+  );
+}
+
 /** Renders one OR group: its alternatives (each a small AND'd set of entries;
  *  the builder only creates single-field ones, but a stored multi-field one
  *  shows every field — #386 — editable or read-only) separated by an "OR"
@@ -600,6 +643,7 @@ function OrGroupBox({
   onEditOption,
   onAddOption,
   onRemoveOption,
+  onRemoveField,
   onUngroup,
 }: {
   group: FilterGroup;
@@ -609,6 +653,8 @@ function OrGroupBox({
   onEditOption: (index: number, field: number, key: ScreenerFieldKey) => void;
   onAddOption: (key: ScreenerFieldKey) => void;
   onRemoveOption: (index: number) => void;
+  /** Remove one entry of an alternative (used by the read-only comparisons). */
+  onRemoveField: (index: number, field: number) => void;
   onUngroup: () => void;
 }) {
   const anyOpaque = group.options.some(hasOpaque);
@@ -621,6 +667,29 @@ function OrGroupBox({
             {opt.map((f, fi) => {
               if (isOpaqueEntry(f)) {
                 return <OpaqueField key={`${f.key}-${fi}`} entry={f} first={fi === 0} />;
+              }
+              if (isComparisonRule(f)) {
+                // #387: read-only until the comparison editor (#388).
+                return (
+                  <span
+                    key={f.id}
+                    className="sb-or-alt-field"
+                    data-testid="sb-or-comparison"
+                    title="Comparison: read-only here. It is kept unchanged when you save."
+                    style={{ cursor: 'default' }}
+                  >
+                    {fi > 0 && <span className="sb-or-and">&amp;</span>}
+                    {formatComparison(f)}
+                    <button
+                      type="button"
+                      aria-label={`Remove comparison ${formatComparison(f)}`}
+                      onClick={() => onRemoveField(i, fi)}
+                      style={{ padding: 2, border: 0, background: 'none', cursor: 'pointer', color: 'inherit' }}
+                    >
+                      <X size={10} />
+                    </button>
+                  </span>
+                );
               }
               const def = SCREENER_FILTERS.find((d) => d.key === f.key);
               if (!def) return null;
