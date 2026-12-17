@@ -260,4 +260,31 @@ test.describe('Builder — alternativas OR completas (#386)', () => {
     const universe = await saveAndGetUniverse(page, calls);
     expect(universe.any_of).toEqual(WITH_SIZE);
   });
+
+  test('E5: un Decimal serializado como texto se muestra legible y se guarda idéntico', async ({ page }) => {
+    // El backend serializa los Decimal como texto: {"min": "1000000000", "max": null}.
+    const DECIMAL_TEXT = [
+      {
+        options: [
+          { market_cap: { min: '1000000000', max: null }, pe_ratio: { max: 10 } },
+          { listing_date: { min: '2020-01-01', max: '2024-06-30' } },
+        ],
+      },
+    ];
+    await seedAuth(page);
+    const calls = await mockApi(page, [strategyRow('sid-e5', 'E2E 386 E5', { any_of: DECIMAL_TEXT })]);
+    await openEdit(page, 'E2E 386 E5');
+
+    const groupBox = additionalRulesBox(page).locator('.sb-or-group');
+    const cap = groupBox.locator('[data-opaque-key="market_cap"]');
+    await expect(cap).toContainText('≥ 1000000000');
+    const capText = (await cap.textContent()) ?? '';
+    expect(capText).not.toMatch(/[{}"]/);
+    const dates = groupBox.locator('[data-opaque-key="listing_date"]');
+    await expect(dates).toContainText('2020-01-01 – 2024-06-30');
+    expect((await dates.textContent()) ?? '').not.toMatch(/[{}"]/);
+
+    const universe = await saveAndGetUniverse(page, calls);
+    expect(JSON.stringify(universe.any_of)).toBe(JSON.stringify(DECIMAL_TEXT));
+  });
 });

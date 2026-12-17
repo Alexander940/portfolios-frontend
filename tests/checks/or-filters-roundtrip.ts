@@ -26,9 +26,11 @@ import {
   cfgToSpec,
   DEFAULT_CONFIG,
   findDuplicateRuleKeys,
+  formatFilterValue,
   mergeSpecPreserving,
   normalizeCfg,
   ruleListError,
+  SCREENER_FILTERS,
   specToConfig,
   unsupportedUniverseFilters,
 } from '../../src/features/strategy-builder/mapping';
@@ -437,6 +439,59 @@ const group = (...options: FundamentalFilter[][]): FilterGroup => ({
       ['filter:market_cap_category', 'filter:pe_ratio'],
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// (j) #386 revisión — el backend serializa los Decimal como TEXTO ("15",
+// "0.02"). Una condición EDITABLE con valor en texto dentro de una alternativa
+// de varios campos se muestra con su número y se guarda con el mismo valor
+// (como número: la misma conversión que ya hacen las reglas sueltas).
+// ---------------------------------------------------------------------------
+{
+  const spec = {
+    general: { instrument_type: 'stocks', currency: 'USD', benchmark: 'SPY', performance_metric: 'total_return' },
+    universe: {
+      country: ['US'],
+      any_of: [
+        {
+          options: [
+            { pe_ratio: { min: null, max: '15' }, gross_margin: { min: '0.02', max: null }, market_cap: { min: '1000000000', max: null } },
+            { rating: { min: '2', max: null }, gross_margin: { min: '0.07', max: '0.55' } },
+          ],
+        },
+      ],
+    },
+    entry_exit: {
+      mode: 'trade_state', min_er: 0.3, max_sm_atr_mult: 10, atr_spike_mult: 2,
+      trail_atr_mult: 3, emergency_atr_mult: 4, exit_rating_long: -1, exit_rating_short: 1,
+      use_trail_stop: false,
+    },
+    selection: { sort_by: 'rating', sort_order: 'desc', top_n: 25 },
+    weighting: { method: 'equal' },
+    costs: { commission_bps: 5, slippage_bps: 8 },
+    validation: { start: '2024-01-02', end: '2024-06-28', oos_split: 0.2, min_n_trades: 30 },
+  } as unknown as StrategySpec;
+  const g = specToConfig(spec, 'X').additionalRules.find(isFilterGroup);
+  const shown = g?.options.map((o) =>
+    o.map((e) => {
+      if ('opaque' in e) return `${e.key}=opaque`;
+      const def = SCREENER_FILTERS.find((d) => d.key === e.key);
+      return `${e.key}=${def ? formatFilterValue(e, def) : '?'}`;
+    }),
+  );
+  eq('(j) valores en texto: se muestran con su número', shown, [
+    ['pe_ratio=≤ 15', 'gross_margin=≥ 2 %', 'market_cap=opaque'],
+    ['rating=≥ 2', 'gross_margin=7 % – 55 %'],
+  ]);
+  const saved = mergeSpecPreserving(spec, cfgToSpec(specToConfig(spec, 'X'))).universe.any_of;
+  eq('(j) valores en texto: se guardan con el mismo valor (número) y el opaco idéntico', saved, [
+    {
+      options: [
+        { pe_ratio: { max: 15 }, gross_margin: { min: 0.02 }, market_cap: { min: '1000000000', max: null } },
+        { rating: { min: 2 }, gross_margin: { min: 0.07, max: 0.55 } },
+      ],
+    },
+  ]);
 }
 
 console.log(fail === 0 ? '\nTODO VERDE' : `\n${fail} FALLOS`);

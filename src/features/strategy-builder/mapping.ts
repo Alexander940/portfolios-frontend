@@ -1023,10 +1023,19 @@ function decodeFilter(def: ScreenerFilterDef, raw: unknown): FundamentalFilter |
       ? { key: def.key, type, dateMin: dr.min ?? '', dateMax: dr.max ?? '' }
       : null;
   }
-  const rf = raw as RangeFilter;
+  // A bound may come as a number or as a Decimal serialized as text ("15",
+  // "0.02"): both decode to the number. The % ×100 is rounded to 15
+  // significant digits so 0.07 shows as 7, not 7.000000000000001 (÷100 on
+  // save gives back the same value).
+  const rf = raw as Record<string, unknown>;
   const mul = def.kind === 'pct' ? 100 : 1;
-  const min = rf.min != null ? rf.min * mul : '';
-  const max = rf.max != null ? rf.max * mul : '';
+  const bound = (v: unknown): number | '' => {
+    if (v == null || v === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? Number((n * mul).toPrecision(15)) : '';
+  };
+  const min = bound(rf.min);
+  const max = bound(rf.max);
   return min !== '' || max !== '' ? { key: def.key, type, min, max } : null;
 }
 

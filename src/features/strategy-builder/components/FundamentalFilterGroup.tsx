@@ -534,17 +534,36 @@ function SelectableFilterChip({
   );
 }
 
-/** Display value of a read-only entry: lists joined, `{min,max}` as a range,
- *  booleans as Yes/No, anything else as compact JSON. */
+/** Numeric bound as the backend may send it: a number, or a Decimal
+ *  serialized as text ("1000000000", "0.02"). Display only — `raw` is never
+ *  converted. */
+function numericBound(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+  return null;
+}
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+
+/** Display value of a read-only entry: lists joined, `{min,max}` as a range
+ *  (numbers or numeric text, or ISO dates), booleans as Yes/No, anything else
+ *  as compact JSON. */
 function formatOpaqueValue(raw: unknown): string {
   if (Array.isArray(raw)) return raw.map(String).join(', ');
   if (typeof raw === 'boolean') return raw ? 'Yes' : 'No';
   if (raw && typeof raw === 'object') {
     const r = raw as Record<string, unknown>;
     const keys = Object.keys(r).filter((k) => r[k] != null);
-    const num = (v: unknown): number | '' => (typeof v === 'number' ? v : '');
-    if (keys.length > 0 && keys.every((k) => (k === 'min' || k === 'max') && typeof r[k] === 'number')) {
-      return formatRange(num(r.min), num(r.max));
+    if (keys.length > 0 && keys.every((k) => k === 'min' || k === 'max')) {
+      if (keys.every((k) => numericBound(r[k]) !== null)) {
+        const b = (v: unknown): number | '' => numericBound(v) ?? '';
+        return formatRange(b(r.min), b(r.max));
+      }
+      if (keys.every((k) => typeof r[k] === 'string' && ISO_DATE.test(r[k] as string))) {
+        const lo = typeof r.min === 'string' ? r.min : '';
+        const hi = typeof r.max === 'string' ? r.max : '';
+        if (lo && hi) return `${lo} – ${hi}`;
+        return lo ? `≥ ${lo}` : `≤ ${hi}`;
+      }
     }
     return JSON.stringify(raw);
   }
