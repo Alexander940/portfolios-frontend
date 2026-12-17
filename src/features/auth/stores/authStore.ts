@@ -149,6 +149,9 @@ export const useAuthStore = create<AuthStore>()(
        */
       changePassword: async (data: ChangePasswordData) => {
         const { access_token: token } = await authService.changePassword(data);
+        // Signed out while the request was in flight: a late answer must not
+        // put a valid token back in storage.
+        if (!get().accessToken) return;
         const remembered = localStorage.getItem(TOKEN_STORAGE_KEY) !== null;
         saveTokenToStorage(token, remembered);
         set({ accessToken: token });

@@ -20,9 +20,9 @@ const utf8Length = (value: string) => new TextEncoder().encode(value).length;
 
 /**
  * Client-side checks mirror `PasswordChange` in the API (current: 1–128
- * chars; new: 8 chars minimum, 72 UTF-8 bytes maximum). The byte limit has to be checked here: the API's
- * 422 carries `detail` as a list, which the shared error mapper cannot turn
- * into a message.
+ * chars; new: 8 chars minimum, 72 UTF-8 bytes maximum). The byte limit has to
+ * be checked here: the API's 422 carries `detail` as a list, which the shared
+ * error mapper cannot turn into a message.
  */
 const changePasswordSchema = z
   .object({

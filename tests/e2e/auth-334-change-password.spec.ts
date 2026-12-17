@@ -331,6 +331,33 @@ test.describe('#334 change password', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
+  test('si el usuario sale con el cambio en vuelo, la respuesta tardía no restaura la sesión', async ({ page }) => {
+    await seedAuth(page);
+    await mockApi(page);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/auth/change-password', async (route) => {
+      await gate;
+      await route.fulfill({ json: { access_token: NEW_TOKEN, token_type: 'bearer' } });
+    });
+    await page.goto('/dashboard/assistant');
+
+    const dialog = await openChangePassword(page);
+    await fill(dialog, CURRENT, NEXT);
+    const replied = page.waitForResponse('**/auth/change-password');
+    await dialog.getByRole('button', { name: 'Update password' }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('button', { name: 'User menu' }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL(/\/login/);
+
+    release();
+    await replied;
+    await page.waitForTimeout(300);
+    expect(await tokens(page)).toEqual({ local: null, session: null });
+  });
+
   test('ninguna petición escapa del mock', async ({ page }) => {
     await seedAuth(page);
     const api = await mockApi(page);
