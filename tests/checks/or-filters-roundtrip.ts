@@ -30,6 +30,7 @@ import {
   normalizeCfg,
   ruleListError,
   specToConfig,
+  unsupportedUniverseFilters,
 } from '../../src/features/strategy-builder/mapping';
 import type {
   BuilderConfig,
@@ -272,6 +273,170 @@ const group = (...options: FundamentalFilter[][]): FilterGroup => ({
     trend_strength: afterUngroup.universe.trend_strength,
     smart_momentum: afterUngroup.universe.smart_momentum,
   }, { trend_strength: { min: 2 }, smart_momentum: { min: 5 } });
+}
+
+// ---------------------------------------------------------------------------
+// (e)–(i) #386 — las alternativas OR vuelven COMPLETAS. Abrir y guardar una
+// estrategia con grupos OR devuelve el mismo `any_of` en los tres screens,
+// aunque una alternativa tenga varios campos o campos que el formulario no
+// ofrece (tamaño de empresa en el universo, `market_cap`, `volatility_252d`,
+// cualquiera futuro). Esos van como entradas opacas de solo lectura.
+// ---------------------------------------------------------------------------
+{
+  const baseSpec = (screens: Partial<StrategySpec>): StrategySpec =>
+    ({
+      general: { instrument_type: 'stocks', currency: 'USD', benchmark: 'SPY', performance_metric: 'total_return' },
+      universe: { country: ['US'] },
+      entry_exit: {
+        mode: 'trade_state', min_er: 0.3, max_sm_atr_mult: 10, atr_spike_mult: 2,
+        trail_atr_mult: 3, emergency_atr_mult: 4, exit_rating_long: -1, exit_rating_short: 1,
+        use_trail_stop: false,
+      },
+      selection: { sort_by: 'rating', sort_order: 'desc', top_n: 25 },
+      weighting: { method: 'equal' },
+      costs: { commission_bps: 5, slippage_bps: 8 },
+      validation: { start: '2024-01-02', end: '2024-06-28', oos_split: 0.2, min_n_trades: 30 },
+      ...screens,
+    }) as StrategySpec;
+  type Screen = 'universe' | 'selection_filters' | 'hold_filters';
+  const SCREENS: Screen[] = ['universe', 'selection_filters', 'hold_filters'];
+  const anyOf = (spec: StrategySpec, screen: Screen) =>
+    (spec[screen] as Record<string, unknown> | undefined)?.any_of;
+  /** Abrir (specToConfig) y guardar (cfgToSpec + mergeSpecPreserving, el
+   *  camino real de una estrategia del servidor) sin tocar nada. Pasa además
+   *  por JSON + normalizeCfg: así viaja un borrador local del navegador. */
+  const reopenAndSave = (spec: StrategySpec) => {
+    const cfg = normalizeCfg(JSON.parse(JSON.stringify(specToConfig(spec, 'X'))) as BuilderConfig);
+    const form = cfgToSpec(cfg);
+    return { form, merged: mergeSpecPreserving(spec, form) };
+  };
+
+  const cases: [string, Record<string, unknown>[][]][] = [
+    ['varios campos en una alternativa', [[{ pe_ratio: { max: 10 }, rating: { min: 2 } }, { sector: ['Technology'] }]]],
+    ['market_cap_category acompañado', [[{ market_cap_category: ['mega'], pe_ratio: { max: 10 } }, { rating: { min: 2 } }]]],
+    ['market_cap_category solo', [[{ market_cap_category: ['mega'] }, { rating: { min: 2 } }]]],
+    ['volatility_252d', [[{ volatility_252d: { max: 0.3 } }, { rating: { min: 1 } }]]],
+    ['market_cap', [[{ market_cap: { min: 10000000000 } }, { sector: ['Energy'] }]]],
+    ['campo inventado', [[{ campo_del_futuro_xyz: { min: 1, max: 9 }, rating: { min: 1 } }, { pe_ratio: { max: 8 } }]]],
+    [
+      'dos grupos mezclados',
+      [
+        [{ market_cap: { min: 1e9 }, volatility_252d: { max: 0.4 } }, { market_cap_category: ['large', 'mega'] }],
+        [{ rating: { min: 2 }, pe_ratio: { max: 15 } }, { gross_margin: { min: 0.4 } }, { sector: ['Utilities'] }],
+      ],
+    ],
+  ];
+  for (const [label, groups] of cases) {
+    const any_of = groups.map((options) => ({ options }));
+    for (const screen of SCREENS) {
+      const spec = baseSpec(
+        screen === 'universe'
+          ? { universe: { country: ['US'], rating: { min: 0 }, any_of } as UniverseSpec }
+          : { [screen]: { any_of } as UniverseSpec },
+      );
+      const { form, merged } = reopenAndSave(spec);
+      eq(`(e) ${label} · ${screen}: cfgToSpec devuelve el mismo any_of`, anyOf(form, screen), any_of);
+      eq(`(e) ${label} · ${screen}: el guardado (merge) devuelve el mismo any_of`, anyOf(merged, screen), any_of);
+    }
+  }
+
+  // (f) La entrada opaca existe solo DENTRO de las alternativas; en el primer
+  // nivel sigue valiendo el aviso de filtros que el formulario no muestra.
+  {
+    const spec = baseSpec({
+      universe: {
+        country: ['US'],
+        volatility_252d: { max: 0.5 },
+        any_of: [{ options: [{ volatility_252d: { max: 0.3 } }, { rating: { min: 1 } }] }],
+      } as UniverseSpec,
+    });
+    const cfg = specToConfig(spec, 'X');
+    const loose = cfg.additionalRules.filter((r) => !isFilterGroup(r));
+    eq('(f) primer nivel: volatility_252d no entra como regla', loose.length, 0);
+    const g = cfg.additionalRules.find(isFilterGroup);
+    const opaque = g?.options[0]?.[0] as unknown as { opaque?: boolean; key?: string; raw?: unknown } | undefined;
+    eq('(f) alternativa: volatility_252d como entrada opaca', opaque && { opaque: opaque.opaque, key: opaque.key, raw: opaque.raw }, {
+      opaque: true,
+      key: 'volatility_252d',
+      raw: { max: 0.3 },
+    });
+    eq('(f) el aviso de primer nivel no cambia', unsupportedUniverseFilters(spec), ['volatility_252d']);
+  }
+
+  // (g) Lo que manda el backend dentro de una opción y NO es una condición —
+  // claves a null y los defaults de paginación del screener — ni se muestra
+  // como entrada opaca ni cambia el spec que hoy se emite.
+  {
+    const noise = { limit: 50, offset: 0, sort_by: 'ticker', sort_order: 'asc', rating: null, pe_ratio: null, sector: null, exclude: null, any_of: null, market_cap_category: null, volatility_252d: null };
+    const spec = baseSpec({
+      universe: {
+        country: ['US'], rating: { min: 1 }, limit: 50, offset: 0, sort_by: 'ticker', sort_order: 'asc', pe_ratio: null,
+        any_of: [{ options: [{ ...noise, pe_ratio: { max: 10 } }, { ...noise, sector: ['Technology'] }] }],
+      } as unknown as UniverseSpec,
+      selection_filters: { any_of: [{ options: [{ ...noise, return_ytd: { min: 0 } }, { ...noise, gross_margin: { min: 0.4 } }] }] } as unknown as UniverseSpec,
+      hold_filters: { any_of: [{ options: [{ ...noise, market_cap_category: ['mega'] }, { ...noise, rating: { min: 2 } }] }] } as unknown as UniverseSpec,
+    });
+    const cfg = specToConfig(spec, 'X');
+    const allOptions = [...cfg.additionalRules, ...cfg.selectionFilters, ...cfg.holdFilters]
+      .filter(isFilterGroup)
+      .flatMap((g) => g.options);
+    eq('(g) ruido del backend: cada alternativa tiene una sola entrada', allOptions.map((o) => o.length), [1, 1, 1, 1, 1, 1]);
+    ok('(g) ruido del backend: ninguna entrada opaca', allOptions.flat().every((e) => !('opaque' in e)));
+    const { form, merged } = reopenAndSave(spec);
+    // Snapshot medido en 1a964e5 (cfgToSpec y mergeSpecPreserving sobre este mismo spec).
+    eq('(g) snapshot 1a964e5: cfgToSpec', JSON.stringify(form),
+      '{"general":{"instrument_type":"stocks","currency":"USD","benchmark":"SPY","performance_metric":"total_return"},"universe":{"country":["US"],"rating":{"min":1},"any_of":[{"options":[{"pe_ratio":{"max":10}},{"sector":["Technology"]}]}]},"entry_exit":{"mode":"trade_state","min_er":0.3,"max_sm_atr_mult":10,"atr_spike_mult":2,"trail_atr_mult":3,"emergency_atr_mult":4,"exit_rating_long":-1,"exit_rating_short":1,"use_trail_stop":false},"selection":{"sort_by":"rating","sort_order":"desc","top_n":25,"per_sector":null},"weighting":{"method":"equal"},"selection_filters":{"any_of":[{"options":[{"return_ytd":{"min":0}},{"gross_margin":{"min":0.4}}]}]},"hold_filters":{"any_of":[{"options":[{"market_cap_category":["mega"]},{"rating":{"min":2}}]}]},"rebalance":{"cadence":"monthly"},"costs":{"commission_bps":5,"slippage_bps":8},"validation":{"start":"2024-01-02","end":"2024-06-28","oos_split":0.2,"min_n_trades":30}}');
+    eq('(g) snapshot 1a964e5: mergeSpecPreserving', JSON.stringify(merged),
+      '{"general":{"instrument_type":"stocks","currency":"USD","benchmark":"SPY","performance_metric":"total_return"},"universe":{"limit":50,"offset":0,"sort_by":"ticker","sort_order":"asc","country":["US"],"rating":{"min":1},"any_of":[{"options":[{"pe_ratio":{"max":10}},{"sector":["Technology"]}]}]},"entry_exit":{"mode":"trade_state","min_er":0.3,"max_sm_atr_mult":10,"atr_spike_mult":2,"trail_atr_mult":3,"emergency_atr_mult":4,"exit_rating_long":-1,"exit_rating_short":1,"use_trail_stop":false},"selection":{"sort_by":"rating","sort_order":"desc","top_n":25,"per_sector":null},"weighting":{"method":"equal"},"costs":{"commission_bps":5,"slippage_bps":8},"validation":{"start":"2024-01-02","end":"2024-06-28","oos_split":0.2,"min_n_trades":30},"selection_filters":{"any_of":[{"options":[{"return_ytd":{"min":0}},{"gross_margin":{"min":0.4}}]}]},"hold_filters":{"any_of":[{"options":[{"market_cap_category":["mega"]},{"rating":{"min":2}}]}]},"rebalance":{"cadence":"monthly"}}');
+  }
+
+  // (h) Snapshot byte-idéntico a 1a964e5: una config sin OR y otra con
+  // alternativas de un solo campo (valores medidos con cfgToSpec en 1a964e5).
+  {
+    const noOr: BuilderConfig = {
+      ...DEFAULT_CONFIG,
+      name: 'Snap',
+      additionalRules: [rating(1), peRatio(30), { key: 'sector', type: 'multiselect', values: ['Technology', 'Energy'] }],
+      selectionFilters: [returnYtd(0)],
+      holdFilters: [{ key: 'market_cap_category', type: 'multiselect', values: ['mega', 'large'] }],
+    };
+    const singleOr: BuilderConfig = {
+      ...noOr,
+      name: 'Snap OR',
+      additionalRules: [rating(1), group([peRatio(10)], [{ key: 'sector', type: 'multiselect', values: ['Technology'] }])],
+      selectionFilters: [
+        group([returnYtd(0)], [{ key: 'return_ytd', type: 'range', min: '', max: -5 }], [{ key: 'gross_margin', type: 'range', min: 40, max: '' }]),
+      ],
+      holdFilters: [group([{ key: 'market_cap_category', type: 'multiselect', values: ['mega'] }], [rating(2)])],
+    };
+    eq('(h) snapshot 1a964e5: config sin OR', JSON.stringify(cfgToSpec(noOr)),
+      '{"general":{"instrument_type":"stocks","currency":"USD","benchmark":"SPY","performance_metric":"total_return"},"universe":{"country":["US"],"rating":{"min":1},"pe_ratio":{"max":30},"sector":["Technology","Energy"]},"entry_exit":{"mode":"trade_state","min_er":0.3,"max_sm_atr_mult":10,"atr_spike_mult":2,"trail_atr_mult":3,"emergency_atr_mult":4,"exit_rating_long":-1,"exit_rating_short":1,"use_trail_stop":true},"selection":{"sort_by":"rating","sort_order":"desc","top_n":25,"per_sector":null},"weighting":{"method":"equal"},"selection_filters":{"return_ytd":{"min":0}},"hold_filters":{"market_cap_category":["mega","large"]},"rebalance":{"cadence":"monthly","min_trade_pct":0.005},"costs":{"commission_bps":5,"slippage_bps":8},"validation":{"start":"2019-01-01","end":"2024-01-01","oos_split":0.2,"min_n_trades":30}}');
+    eq('(h) snapshot 1a964e5: alternativas de un campo', JSON.stringify(cfgToSpec(singleOr)),
+      '{"general":{"instrument_type":"stocks","currency":"USD","benchmark":"SPY","performance_metric":"total_return"},"universe":{"country":["US"],"rating":{"min":1},"any_of":[{"options":[{"pe_ratio":{"max":10}},{"sector":["Technology"]}]}]},"entry_exit":{"mode":"trade_state","min_er":0.3,"max_sm_atr_mult":10,"atr_spike_mult":2,"trail_atr_mult":3,"emergency_atr_mult":4,"exit_rating_long":-1,"exit_rating_short":1,"use_trail_stop":true},"selection":{"sort_by":"rating","sort_order":"desc","top_n":25,"per_sector":null},"weighting":{"method":"equal"},"selection_filters":{"any_of":[{"options":[{"return_ytd":{"min":0}},{"return_ytd":{"max":-5}},{"gross_margin":{"min":0.4}}]}]},"hold_filters":{"any_of":[{"options":[{"market_cap_category":["mega"]},{"rating":{"min":2}}]}]},"rebalance":{"cadence":"monthly","min_trade_pct":0.005},"costs":{"commission_bps":5,"slippage_bps":8},"validation":{"start":"2019-01-01","end":"2024-01-01","oos_split":0.2,"min_n_trades":30}}');
+  }
+
+  // (i) La reconstrucción mantiene el orden de campos de la alternativa y la
+  // distinción editable / opaca (lo que el formulario pinta).
+  {
+    const spec = baseSpec({
+      universe: {
+        country: ['US'],
+        any_of: [{ options: [{ market_cap_category: ['mega'], pe_ratio: { max: 10 } }, { rating: { min: 2 } }] }],
+      } as UniverseSpec,
+    });
+    const g = specToConfig(spec, 'X').additionalRules.find(isFilterGroup);
+    eq(
+      '(i) universo: tamaño opaco + P/E editable, en su orden',
+      g?.options[0]?.map((e) => ('opaque' in e ? `opaque:${e.key}` : `filter:${e.key}`)),
+      ['opaque:market_cap_category', 'filter:pe_ratio'],
+    );
+    const hold = specToConfig(baseSpec({ hold_filters: spec.universe }), 'X').holdFilters.find(isFilterGroup);
+    eq(
+      '(i) hold: el tamaño SÍ es editable allí',
+      hold?.options[0]?.map((e) => ('opaque' in e ? `opaque:${e.key}` : `filter:${e.key}`)),
+      ['filter:market_cap_category', 'filter:pe_ratio'],
+    );
+  }
 }
 
 console.log(fail === 0 ? '\nTODO VERDE' : `\n${fail} FALLOS`);

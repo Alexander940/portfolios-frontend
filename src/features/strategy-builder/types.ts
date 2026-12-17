@@ -227,12 +227,39 @@ export interface FundamentalFilter {
   dateMax?: string; // daterange (ISO)
 }
 
-/** One alternative inside an OR group (issue #173): a small set of catalog
- *  filters ANDed together — mirrors one backend `any_of[].options[]`
- *  mini-screen. The builder UI only ever creates/edits single-field
- *  alternatives (arrays of length 1), but a multi-field one — e.g. reloaded
- *  from a spec some other client wrote — round-trips through the same shape. */
-export type FilterOption = FundamentalFilter[];
+/** Una condición de una alternativa OR que el formulario NO sabe editar ahí
+ *  (#386): un campo fuera del catálogo de esa sección (el tamaño de empresa en
+ *  el universo, `market_cap`, `volatility_252d`, cualquiera futuro). Se guarda
+ *  tal cual vino (`raw`) y `cfgToSpec` la reescribe sin cambios, para que abrir
+ *  y guardar no la pierda. Solo existe DENTRO de una alternativa: en el primer
+ *  nivel de un screen sigue valiendo el aviso de filtros que el formulario no
+ *  muestra (`unsupportedUniverseFilters` + `mergeSpecPreserving`). */
+export interface OpaqueEntry {
+  opaque: true;
+  key: string;
+  raw: unknown;
+}
+
+export function isOpaqueEntry(entry: unknown): entry is OpaqueEntry {
+  return (
+    typeof entry === 'object' &&
+    entry !== null &&
+    (entry as { opaque?: unknown }).opaque === true &&
+    typeof (entry as { key?: unknown }).key === 'string'
+  );
+}
+
+/** One entry of an OR alternative: an editable catalog filter or a read-only
+ *  opaque one (#386). Kept as a union so further entry kinds (e.g. a
+ *  comparison) can be added without touching the alternative shape. */
+export type OptionEntry = FundamentalFilter | OpaqueEntry;
+
+/** One alternative inside an OR group (issue #173): a small set of entries
+ *  ANDed together — mirrors one backend `any_of[].options[]` mini-screen. The
+ *  builder UI only creates single-field alternatives, but a multi-field one —
+ *  e.g. reloaded from a spec some other client wrote — round-trips through the
+ *  same shape, entry by entry and in its original key order (#386). */
+export type FilterOption = OptionEntry[];
 
 /** A group of >= 2 alternative filter-sets, OR'd together: a symbol admits the
  *  group when it matches ANY ONE option. Groups AND with everything else in

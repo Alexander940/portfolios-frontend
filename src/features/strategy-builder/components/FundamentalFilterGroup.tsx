@@ -7,6 +7,7 @@ import { useScreenerOptions } from '@/features/screener';
 import {
   FILTER_CATEGORIES,
   formatFilterValue,
+  formatRange,
   isEmptyFilter,
   newGroupId,
   SCREENER_FILTERS,
@@ -15,8 +16,15 @@ import {
   type FilterSection,
   type ScreenerFilterDef,
 } from '../mapping';
-import { isFilterGroup } from '../types';
-import type { FilterGroup, FundamentalFilter, RuleEntry, ScreenerFieldKey } from '../types';
+import { isFilterGroup, isOpaqueEntry } from '../types';
+import type {
+  FilterGroup,
+  FilterOption,
+  FundamentalFilter,
+  OpaqueEntry,
+  RuleEntry,
+  ScreenerFieldKey,
+} from '../types';
 import { FilterChip, SelectionFilterModal } from './SelectionFilterModal';
 
 interface Props {
@@ -35,13 +43,27 @@ interface Props {
   differs?: ReadonlySet<ScreenerFieldKey>;
 }
 
-/** Which single alternative the modal is editing/adding. `loose` is a
- *  top-level rule (pre-#173 behavior, unchanged); `option` is one alternative
- *  of an OR group — `index === -1` means "append a new alternative". */
+/** Which single field the modal is editing/adding. `loose` is a top-level
+ *  rule (pre-#173 behavior, unchanged); `option` is ONE FIELD of one
+ *  alternative of an OR group (#386: `field` is its position inside the
+ *  alternative, so editing `A & B` touches only the field clicked) —
+ *  `index === -1` means "append a new alternative". */
 type EditTarget =
   | { kind: 'loose'; key: ScreenerFieldKey }
-  | { kind: 'option'; groupId: string; index: number; key: ScreenerFieldKey }
+  | { kind: 'option'; groupId: string; index: number; field: number; key: ScreenerFieldKey }
   | { kind: 'draft'; index: number; key: ScreenerFieldKey };
+
+/** Why a group can't be dissolved (#386 d): an alternative that would become
+ *  loose rows holds a condition this form only shows read-only — a loose rule
+ *  can't carry it, so dissolving would silently drop it from the strategy. */
+const DISSOLVE_BLOCKED =
+  "Can't ungroup: an alternative has a read-only condition that would be lost as a loose rule. Remove that alternative first, or keep the group.";
+
+/** Whether an alternative carries any read-only (opaque) entry. */
+const hasOpaque = (opt: FilterOption): boolean => opt.some(isOpaqueEntry);
+/** The editable entries of alternatives that passed `hasOpaque` = false. */
+const asLoose = (opts: FilterOption[]): FundamentalFilter[] =>
+  opts.flat().filter((e): e is FundamentalFilter => !isOpaqueEntry(e));
 
 /** Un grupo OR a medio construir. Vive SOLO en el estado del componente, nunca
  *  en `rules`: un `FilterGroup` con menos de 2 alternativas es irrepresentable
@@ -67,6 +89,8 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
   // Grupo OR a medio construir (null = ninguno). Dos huecos al nacer: el mínimo
   // que el backend exige, dicho por la forma en vez de por un error posterior.
   const [draft, setDraft] = useState<DraftGroup | null>(null);
+  // Aviso de una acción bloqueada sobre un grupo (#386 d), pintado en ese grupo.
+  const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
   // Cached option lists for multiselect fields (countries/exchanges/sectors).
   const { options } = useScreenerOptions();
 
@@ -145,8 +169,13 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
   const ungroup = (group: FilterGroup) => {
     const idx = groupIndex(group.id);
     if (idx < 0) return;
+    if (group.options.some(hasOpaque)) {
+      setNotice({ groupId: group.id, text: DISSOLVE_BLOCKED });
+      return;
+    }
     const rest = rules.filter((_, i) => i !== idx);
-    onChange([...rest, ...group.options.flat()]);
+    setNotice(null);
+    onChange([...rest, ...asLoose(group.options)]);
   };
 
   /** Remove one alternative from a group. Shrinking to < 2 options would
@@ -161,19 +190,46 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
     if (idx < 0) return;
     const group = rules[idx] as FilterGroup;
     if (group.options.length <= 2) {
-      const remaining = group.options.filter((_, i) => i !== index).flat();
+      const remaining = group.options.filter((_, i) => i !== index);
+      // #386 d: the survivor would become loose rows — not if it holds a
+      // read-only condition (it would be lost). Block with a notice instead.
+      if (remaining.some(hasOpaque)) {
+        setNotice({ groupId, text: DISSOLVE_BLOCKED });
+        return;
+      }
       const rest = rules.filter((_, i) => i !== idx);
-      onChange([...rest, ...remaining]);
+      setNotice(null);
+      onChange([...rest, ...asLoose(remaining)]);
       return;
     }
+    setNotice(null);
     setEntryAt(idx, { ...group, options: group.options.filter((_, i) => i !== index) });
   };
 
-  /** Add-or-update one alternative of a group from the modal. `index === -1`
-   *  appends a new alternative; an empty applied value is treated as a removal
-   *  of that alternative (same "empty apply == remove" idiom as `upsertLoose`),
-   *  which reuses `removeOption`'s auto-ungroup guard. */
-  const applyOption = (groupId: string, index: number, next: FundamentalFilter) => {
+  /** Remove ONE field of an alternative (#386): the other fields stay. An
+   *  alternative left with no entry at all goes away through `removeOption`
+   *  (and its auto-dissolve guard). */
+  const removeField = (groupId: string, index: number, field: number) => {
+    const idx = groupIndex(groupId);
+    if (idx < 0) return;
+    const group = rules[idx] as FilterGroup;
+    const opt = group.options[index];
+    if (!opt) return;
+    const rest = opt.filter((_, i) => i !== field);
+    if (rest.length === 0) {
+      removeOption(groupId, index);
+      return;
+    }
+    setNotice(null);
+    setEntryAt(idx, { ...group, options: group.options.map((o, i) => (i === index ? rest : o)) });
+  };
+
+  /** Add-or-update ONE FIELD of a group's alternative from the modal (#386:
+   *  only `options[index][field]` changes; the alternative's other fields —
+   *  editable or read-only — stay as they were). `index === -1` appends a new
+   *  single-field alternative; an empty applied value removes just that field
+   *  (same "empty apply == remove" idiom as `upsertLoose`), via `removeField`. */
+  const applyOption = (groupId: string, index: number, field: number, next: FundamentalFilter) => {
     const idx = groupIndex(groupId);
     if (idx < 0) return;
     const group = rules[idx] as FilterGroup;
@@ -185,11 +241,14 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
       return;
     }
     if (empty) {
-      removeOption(groupId, index);
+      removeField(groupId, index, field);
       return;
     }
+    const opt = group.options[index];
+    if (!opt) return;
     const options = group.options.slice();
-    options[index] = [next];
+    options[index] = opt.map((e, i) => (i === field ? next : e));
+    setNotice(null);
     setEntryAt(idx, { ...group, options });
   };
 
@@ -226,8 +285,8 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
     if (editing.kind === 'loose') return looseRules.find((f) => f.key === editing.key) ?? null;
     if (editing.kind === 'draft') return draft?.[editing.index] ?? null;
     const group = rules.find((r): r is FilterGroup => isFilterGroup(r) && r.id === editing.groupId);
-    const opt = group?.options[editing.index];
-    return opt?.[0] ?? null;
+    const entry = group?.options[editing.index]?.[editing.field];
+    return entry && !isOpaqueEntry(entry) ? entry : null;
   })();
   const editingExists = editing
     ? editing.kind === 'loose'
@@ -252,8 +311,13 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
                 key={rule.id}
                 group={rule}
                 available={allForSection}
-                onEditOption={(index, key) => setEditing({ kind: 'option', groupId: rule.id, index, key })}
-                onAddOption={(key) => setEditing({ kind: 'option', groupId: rule.id, index: -1, key })}
+                notice={notice?.groupId === rule.id ? notice.text : null}
+                onEditOption={(index, field, key) =>
+                  setEditing({ kind: 'option', groupId: rule.id, index, field, key })
+                }
+                onAddOption={(key) =>
+                  setEditing({ kind: 'option', groupId: rule.id, index: -1, field: -1, key })
+                }
                 onRemoveOption={(index) => removeOption(rule.id, index)}
                 onUngroup={() => ungroup(rule)}
               />
@@ -392,7 +456,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
         <SelectionFilterModal
           key={`${editing.kind}-${
             editing.kind === 'option'
-              ? `${editing.groupId}-${editing.index}-`
+              ? `${editing.groupId}-${editing.index}-${editing.field}-`
               : editing.kind === 'draft'
                 ? `${editing.index}-`
                 : ''
@@ -404,14 +468,14 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
           onApply={(next) => {
             if (editing.kind === 'loose') upsertLoose(next);
             else if (editing.kind === 'draft') applyDraft(editing.index, next);
-            else applyOption(editing.groupId, editing.index, next);
+            else applyOption(editing.groupId, editing.index, editing.field, next);
             setEditing(null);
           }}
           onRemove={() => {
             if (editing.kind === 'loose') removeLoose(editing.key);
             else if (editing.kind === 'draft')
               setDraft((d) => (d ? d.map((s, i) => (i === editing.index ? null : s)) : d));
-            else removeOption(editing.groupId, editing.index);
+            else removeField(editing.groupId, editing.index, editing.field);
             setEditing(null);
           }}
           onClose={() => setEditing(null)}
@@ -470,12 +534,50 @@ function SelectableFilterChip({
   );
 }
 
-/** Renders one OR group: its alternatives (each a small AND'd filter set, in
- *  practice always one field — see `FilterOption`) separated by an "OR" pill,
- *  a picker to add another alternative, and an Ungroup control. */
+/** Display value of a read-only entry: lists joined, `{min,max}` as a range,
+ *  booleans as Yes/No, anything else as compact JSON. */
+function formatOpaqueValue(raw: unknown): string {
+  if (Array.isArray(raw)) return raw.map(String).join(', ');
+  if (typeof raw === 'boolean') return raw ? 'Yes' : 'No';
+  if (raw && typeof raw === 'object') {
+    const r = raw as Record<string, unknown>;
+    const keys = Object.keys(r).filter((k) => r[k] != null);
+    const num = (v: unknown): number | '' => (typeof v === 'number' ? v : '');
+    if (keys.length > 0 && keys.every((k) => (k === 'min' || k === 'max') && typeof r[k] === 'number')) {
+      return formatRange(num(r.min), num(r.max));
+    }
+    return JSON.stringify(raw);
+  }
+  return String(raw);
+}
+
+/** One read-only entry of an alternative (#386 c): its name and value, no
+ *  edit affordance, and the reason in the tooltip. */
+function OpaqueField({ entry, first }: { entry: OpaqueEntry; first: boolean }) {
+  const def = SCREENER_FILTERS.find((d) => d.key === entry.key);
+  return (
+    <span
+      className="sb-or-alt-field sb-or-alt-opaque"
+      data-testid="sb-or-opaque"
+      data-opaque-key={entry.key}
+      title={`Read-only (${entry.key}): this condition can't be edited in this section of the form. It is kept unchanged when you save.`}
+      style={{ cursor: 'default', opacity: 0.85, fontStyle: 'italic' }}
+    >
+      {!first && <span className="sb-or-and">&amp;</span>}
+      <b>{def?.label ?? entry.key}:</b> {formatOpaqueValue(entry.raw)}{' '}
+      <span style={{ fontSize: '0.85em' }}>(read-only)</span>
+    </span>
+  );
+}
+
+/** Renders one OR group: its alternatives (each a small AND'd set of entries;
+ *  the builder only creates single-field ones, but a stored multi-field one
+ *  shows every field — #386 — editable or read-only) separated by an "OR"
+ *  pill, a picker to add another alternative, and an Ungroup control. */
 function OrGroupBox({
   group,
   available,
+  notice,
   onEditOption,
   onAddOption,
   onRemoveOption,
@@ -483,11 +585,14 @@ function OrGroupBox({
 }: {
   group: FilterGroup;
   available: ScreenerFilterDef[];
-  onEditOption: (index: number, key: ScreenerFieldKey) => void;
+  /** Why the last action on this group was blocked (null = nothing to say). */
+  notice: string | null;
+  onEditOption: (index: number, field: number, key: ScreenerFieldKey) => void;
   onAddOption: (key: ScreenerFieldKey) => void;
   onRemoveOption: (index: number) => void;
   onUngroup: () => void;
 }) {
+  const anyOpaque = group.options.some(hasOpaque);
   return (
     <div className="sb-or-group" data-testid="sb-or-group">
       {group.options.map((opt, i) => (
@@ -495,6 +600,9 @@ function OrGroupBox({
           {i > 0 && <span className="sb-or-sep">OR</span>}
           <span className="sb-or-alt">
             {opt.map((f, fi) => {
+              if (isOpaqueEntry(f)) {
+                return <OpaqueField key={`${f.key}-${fi}`} entry={f} first={fi === 0} />;
+              }
               const def = SCREENER_FILTERS.find((d) => d.key === f.key);
               if (!def) return null;
               return (
@@ -502,7 +610,7 @@ function OrGroupBox({
                   key={`${f.key}-${fi}`}
                   type="button"
                   className="sb-or-alt-field"
-                  onClick={() => onEditOption(i, f.key)}
+                  onClick={() => onEditOption(i, fi, f.key)}
                   title="Edit alternative"
                 >
                   {fi > 0 && <span className="sb-or-and">&amp;</span>}
@@ -541,6 +649,22 @@ function OrGroupBox({
       <button type="button" className="sb-or-ungroup" onClick={onUngroup}>
         Ungroup
       </button>
+      {anyOpaque && (
+        <div className="sb-fund-add-hint" data-testid="sb-or-opaque-hint" style={{ flexBasis: '100%', width: '100%' }}>
+          Conditions marked read-only can't be edited in this section of the form; they are kept
+          unchanged when you save.
+        </div>
+      )}
+      {notice && (
+        <div
+          role="alert"
+          className="sb-fund-add-hint"
+          data-testid="sb-or-notice"
+          style={{ flexBasis: '100%', width: '100%', color: '#b45309' }}
+        >
+          {notice}
+        </div>
+      )}
     </div>
   );
 }
