@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useBaskets } from '../hooks/useBaskets';
+import { useComparisonFields } from '../hooks/useComparisonFields';
 import { useBasketResolveError } from '../hooks/useResolveSectors';
 import { Icon } from '../icons';
 import {
   buildUniverse,
   CADENCE_OPTIONS,
+  holdComparisonDiffIds,
   holdFilterDiffKeys,
   holdRulesFromUniverse,
   LAYER3_OPTIONS,
@@ -16,7 +18,7 @@ import {
   ruleListError,
   SORT_FIELDS,
 } from '../mapping';
-import type { BuilderConfig } from '../types';
+import type { BuilderConfig, RuleSectionKey } from '../types';
 import { ExclusionPicker } from './ExclusionPicker';
 import { FundamentalFilterGroup } from './FundamentalFilterGroup';
 import { NumField, Section, ToggleRow, Tip } from './formBits';
@@ -42,6 +44,10 @@ interface Props {
   onRun?: (cfg: BuilderConfig) => void;
   /** Saved strategy being edited — sent as `strategy_id` to resolve-universe. */
   strategyId?: string | null;
+  /** A save the backend rejected with 422 (#388), by the rule section it
+   *  points at (`form` = no section could be told). Each message shows next
+   *  to its section until that section is edited. */
+  serverErrors?: Partial<Record<RuleSectionKey | 'form', string>>;
 }
 
 export function BuilderForm({
@@ -54,8 +60,25 @@ export function BuilderForm({
   readOnly = false,
   onRun,
   strategyId = null,
+  serverErrors,
 }: Props) {
   const [cfg, setCfg] = useState<BuilderConfig>(initialCfg);
+  // Backend 422s of the last save (#388): cleared section by section as the
+  // user edits the rules they point at.
+  const [rejected, setRejected] = useState(serverErrors ?? {});
+  const editRules = (key: RuleSectionKey, rules: BuilderConfig[RuleSectionKey]) => {
+    setCfg((c) => ({ ...c, [key]: rules }));
+    if (rejected[key]) {
+      setRejected((r) => {
+        const next = { ...r };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+  // The backend comparison catalog (#387/#388): lets `ruleListError` check
+  // units before a save instead of a 422.
+  const { catalog: comparisonCatalog } = useComparisonFields();
   const [open, setOpen] = useState<Record<number, boolean>>({
     1: true,
     2: true,
@@ -91,6 +114,7 @@ export function BuilderForm({
   // carries some, so a form without them looks exactly as before.
   const [holdOpen, setHoldOpen] = useState(initialCfg.holdFilters.length > 0);
   const holdDiffers = useMemo(() => holdFilterDiffKeys(cfg), [cfg]);
+  const holdCmpDiffers = useMemo(() => holdComparisonDiffIds(cfg), [cfg]);
 
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
@@ -139,15 +163,15 @@ export function BuilderForm({
     // form so a bad rule list shows an error on the field instead of a 422 at
     // save time (see `ruleListError`'s doc for why only 2 of the 6 `any_of`
     // decisions need a runtime check at all).
-    const additionalRulesError = ruleListError(cfg.additionalRules);
+    const additionalRulesError = ruleListError(cfg.additionalRules, comparisonCatalog);
     if (additionalRulesError) e.additionalRules = additionalRulesError;
-    const selectionFiltersError = ruleListError(cfg.selectionFilters);
+    const selectionFiltersError = ruleListError(cfg.selectionFilters, comparisonCatalog);
     if (selectionFiltersError) e.selectionFilters = selectionFiltersError;
-    const holdFiltersError = ruleListError(cfg.holdFilters);
+    const holdFiltersError = ruleListError(cfg.holdFilters, comparisonCatalog);
     if (holdFiltersError) e.holdFilters = holdFiltersError;
     if (cfg.universeSource === 'basket' && !cfg.basketId) e.basketId = 'Choose a basket';
     return e;
-  }, [cfg]);
+  }, [cfg, comparisonCatalog]);
 
   const hasErrors = Object.keys(errors).length > 0;
   const canBacktest = !hasErrors && !busy;
@@ -180,6 +204,7 @@ export function BuilderForm({
           and the buttons that open SelectionFilterModal — without threading a
           prop through each one (#349). */}
       <fieldset className="sb-form" disabled={readOnly} data-testid="sb-form">
+        <ServerError text={rejected.form} />
         {preservedFilters && preservedFilters.length > 0 && (
           <div className="sb-preserved-note">
             <Icon name="warn" size={13} />
@@ -412,7 +437,7 @@ export function BuilderForm({
             <FundamentalFilterGroup
               section="universe"
               rules={cfg.additionalRules}
-              onChange={(v) => set({ additionalRules: v })}
+              onChange={(v) => editRules('additionalRules', v)}
               emptyHint="No universe filters yet — pick a field to add one."
             />
             {errors.additionalRules && (
@@ -420,6 +445,7 @@ export function BuilderForm({
                 <Icon name="warn" size={11} /> {errors.additionalRules}
               </div>
             )}
+            <ServerError text={rejected.additionalRules} />
           </div>
         </Section>
 
@@ -444,7 +470,7 @@ export function BuilderForm({
           <FundamentalFilterGroup
             section="selection"
             rules={cfg.selectionFilters}
-            onChange={(v) => set({ selectionFilters: v })}
+            onChange={(v) => editRules('selectionFilters', v)}
             emptyHint="No selection filters yet — pick a field to add one."
           />
           {errors.selectionFilters && (
@@ -452,6 +478,7 @@ export function BuilderForm({
               <Icon name="warn" size={11} /> {errors.selectionFilters}
             </div>
           )}
+          <ServerError text={rejected.selectionFilters} />
         </Section>
 
         {/* 4. Ranking */}
@@ -813,12 +840,12 @@ export function BuilderForm({
                     type="button"
                     className="sb-hold-copy"
                     data-testid="sb-hold-copy-universe"
-                    onClick={() => set({ holdFilters: holdRulesFromUniverse(cfg) })}
+                    onClick={() => editRules('holdFilters', holdRulesFromUniverse(cfg))}
                     title="Replace the hold conditions with the current universe filters"
                   >
                     Copy from universe
                   </button>
-                  {holdDiffers.size > 0 && (
+                  {holdDiffers.size + holdCmpDiffers.size > 0 && (
                     <span className="sb-fund-add-hint">
                       <span className="sb-hold-differs-swatch" /> differs from the universe
                     </span>
@@ -827,8 +854,9 @@ export function BuilderForm({
                 <FundamentalFilterGroup
                   section="hold"
                   rules={cfg.holdFilters}
-                  onChange={(v) => set({ holdFilters: v })}
+                  onChange={(v) => editRules('holdFilters', v)}
                   differs={holdDiffers}
+                  differsComparisons={holdCmpDiffers}
                   emptyHint="No hold conditions — held names follow the universe filters."
                 />
                 {errors.holdFilters && (
@@ -836,6 +864,7 @@ export function BuilderForm({
                     <Icon name="warn" size={11} /> {errors.holdFilters}
                   </div>
                 )}
+                <ServerError text={rejected.holdFilters} />
               </div>
             )}
           </div>
@@ -1032,6 +1061,16 @@ export function BuilderForm({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** A backend 422 shown next to the section it points at (#388). */
+function ServerError({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <div className="sb-field-error sb-server-error" role="alert" data-testid="sb-server-error">
+      <Icon name="warn" size={11} /> The server rejected these rules: {text}
     </div>
   );
 }

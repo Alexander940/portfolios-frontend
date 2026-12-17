@@ -29,11 +29,13 @@ import {
   listTemplates,
   runBacktest,
   updateStrategy,
+  SpecRejectedError,
 } from './service';
 import { OWNER_ACCESS, useStrategyStore } from './store';
 import type {
   BacktestStatusResponse,
   BuilderConfig,
+  RuleSectionKey,
   SavedStrategy,
   SharedStrategyListItem,
   StrategyDetailResponse,
@@ -135,6 +137,11 @@ export function StrategyBuilder() {
     baseSpec?: StrategySpec;
   }>({ id: null, cfg: DEFAULT_CONFIG });
   const [editKey, setEditKey] = useState(0);
+  // A save the backend rejected with 422 (#388): the form is reopened with the
+  // same config and each message next to the section it points at.
+  const [specRejected, setSpecRejected] = useState<
+    Partial<Record<RuleSectionKey | 'form', string>> | undefined
+  >(undefined);
   const [status, setStatus] = useState<RunStatus>('idle');
   const [result, setResult] = useState<DisplayResult | null>(null);
   const [activeName, setActiveName] = useState('');
@@ -197,6 +204,7 @@ export function StrategyBuilder() {
       // (own) list — that would show it as theirs, with Delete (#349).
       const keepLocal =
         !opts.existingId || useStrategyStore.getState().openAccess.permission === 'owner';
+      setSpecRejected(undefined);
       try {
         // Preserve live-only filters: merge the form output over the original
         // server spec when editing a persisted strategy.
@@ -257,6 +265,22 @@ export function StrategyBuilder() {
           spark: sparkFromResult(final.result),
         });
       } catch (e) {
+        if (e instanceof SpecRejectedError) {
+          // The spec never got saved: back to the form, edits intact, with the
+          // backend's reasons next to their sections (#388).
+          const byKey: Partial<Record<RuleSectionKey | 'form', string>> = {};
+          for (const r of e.rejections) byKey[r.section] = byKey[r.section] ? `${byKey[r.section]} ${r.message}` : r.message;
+          setSpecRejected(byKey);
+          setEditing({
+            id: opts.existingId ?? opts.draftId ?? null,
+            cfg: rawCfg,
+            baseSpec: opts.baseSpec,
+          });
+          setEditKey((k) => k + 1);
+          setStatus('idle');
+          setView('build');
+          return;
+        }
         setStatus('error');
         setErrorMsg(errMessage(e));
       }
@@ -265,6 +289,7 @@ export function StrategyBuilder() {
   );
 
   const goNew = () => {
+    setSpecRejected(undefined);
     setOpenAccess(OWNER_ACCESS);
     setActionError(null);
     setEditing({ id: null, cfg: { ...DEFAULT_CONFIG } });
@@ -272,6 +297,7 @@ export function StrategyBuilder() {
     setView('build');
   };
   const goEdit = (s: SavedStrategy) => {
+    setSpecRejected(undefined);
     // Own list = the caller's strategies (local drafts + `GET /strategies`).
     setOpenAccess(OWNER_ACCESS);
     setActionError(null);
@@ -280,6 +306,7 @@ export function StrategyBuilder() {
     setView('build');
   };
   const editFromResults = () => {
+    setSpecRejected(undefined);
     // Keep the persisted identity: editing from results must update the SAME
     // strategy on the next run, not create a duplicate (id: null did that).
     setEditing({
@@ -571,6 +598,7 @@ export function StrategyBuilder() {
           preservedFilters={preservedFilters}
           readOnly={!canEdit}
           strategyId={persistedId}
+          serverErrors={specRejected}
           onCancel={() => setView('list')}
           // Local drafts only for the caller's own strategies (#349).
           onSave={isOwner ? saveDraft : undefined}

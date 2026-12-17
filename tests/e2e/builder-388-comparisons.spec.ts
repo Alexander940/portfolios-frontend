@@ -138,7 +138,11 @@ async function mockApi(page: Page, opts: MockOpts = {}): Promise<Mock> {
       url.protocol.startsWith('http') &&
       (!['localhost', '127.0.0.1'].includes(url.hostname) || url.port === '8000'),
     (route) => {
-      unmocked.push(`${route.request().method()} ${route.request().url()}`);
+      // Web fonts and the like are just dropped; an API call is a test failure.
+      const u = new URL(route.request().url());
+      if (u.hostname.includes('portfolios') || u.port === '8000') {
+        unmocked.push(`${route.request().method()} ${route.request().url()}`);
+      }
       return route.abort();
     },
   );
@@ -291,12 +295,6 @@ async function fillComparison(page: Page, left: string, op: string, right: Right
 async function addComparison(page: Page, box: Locator, left: string, op: string, right: Right): Promise<void> {
   await box.getByRole('button', { name: 'Comparison', exact: true }).click();
   await fillComparison(page, left, op, right);
-}
-
-async function addRangeFilter(page: Page, box: Locator, fieldLabel: string, min: string): Promise<void> {
-  await box.locator('.sb-fund-add select').first().selectOption({ label: fieldLabel });
-  await page.getByRole('dialog').getByLabel('Minimum').fill(min);
-  await page.getByRole('dialog').getByRole('button', { name: 'Apply' }).click();
 }
 
 async function postedSpec(m: Mock): Promise<Record<string, unknown>> {
@@ -591,7 +589,9 @@ test.describe('Builder — comparaciones en el formulario (#388)', () => {
       { left: 'return_3m', op: 'gt', right_field: 'return_12m' },
     ]);
     expect(spec.selection_filters).toEqual({ comparisons: [{ left: 'sharpe_6m', op: 'gte', right_field: 'sharpe_12m' }] });
+    // «Copy from universe» trae también el país (comportamiento de #310).
     expect(spec.hold_filters).toEqual({
+      country: ['US'],
       comparisons: [
         { left: 'return_3m', op: 'gte', right_field: 'return_12m' },
         { left: 'close', op: 'gt', right_field: 'open' },
