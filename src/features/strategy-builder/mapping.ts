@@ -3,11 +3,13 @@
 import { NEWS_LEVELS, NEWS_TAGS } from '@/lib/newsTaxonomy';
 import {
   isFilterGroup,
+  isOpaqueEntry,
   type BacktestResultOut,
   type BuilderConfig,
   type Cadence,
   type DateRange,
   type FilterGroup,
+  type FilterOption,
   type FilterValueType,
   type FundamentalFilter,
   type Layer1Method,
@@ -618,6 +620,26 @@ function addFilters(
   }
 }
 
+/** Write one OR alternative onto its mini-screen (#386): catalog filters go
+ *  through `filterToEntry` exactly like `addFilters` (same first-wins rule for
+ *  a repeated key), and an opaque entry is written back verbatim — it is a
+ *  condition the form cannot edit here, so its value must survive a save
+ *  untouched. Entries are written in the alternative's own order, which
+ *  `screenToOption` takes from the original spec. */
+function addOptionEntries(target: UniverseSpec, option: FilterOption, section: FilterSection): void {
+  const t = target as Record<string, unknown>;
+  for (const e of option) {
+    if (isOpaqueEntry(e)) {
+      if (!(e.key in t)) t[e.key] = e.raw;
+      continue;
+    }
+    const entry = filterToEntry(e, section);
+    if (!entry) continue;
+    const [key, value] = entry;
+    if (!(key in t)) t[key] = value;
+  }
+}
+
 /** Top-level (ungrouped) rule keys that appear more than once in `rules` —
  *  each duplicate would silently overwrite the first inside the screen object
  *  `addFilters` builds (they all write into the SAME field of the SAME
@@ -679,7 +701,7 @@ function buildOrGroup(group: FilterGroup, section: FilterSection): OrGroupSpec |
   const options = group.options
     .map((opt) => {
       const screen: UniverseSpec = {};
-      addFilters(screen, opt, section);
+      addOptionEntries(screen, opt, section);
       return screen;
     })
     .filter((screen) => Object.keys(screen).length > 0);
@@ -977,49 +999,99 @@ function screenToFilters(
   const out: FundamentalFilter[] = [];
   for (const def of SCREENER_FILTERS) {
     if (!sectionAllows(def, section)) continue;
-    const raw = fields[def.key];
-    if (raw == null) continue;
-    const type: FilterValueType = def.type ?? 'range';
-    if (type === 'boolean') {
-      if (typeof raw === 'boolean') out.push({ key: def.key, type, value: raw });
-    } else if (type === 'multiselect') {
-      if (Array.isArray(raw) && raw.length) {
-        out.push({ key: def.key, type, values: raw as string[] });
-      }
-    } else if (type === 'daterange') {
-      const dr = raw as DateRange;
-      if (dr && (dr.min || dr.max)) {
-        out.push({ key: def.key, type, dateMin: dr.min ?? '', dateMax: dr.max ?? '' });
-      }
-    } else {
-      const rf = raw as RangeFilter;
-      const mul = def.kind === 'pct' ? 100 : 1;
-      const min = rf.min != null ? rf.min * mul : '';
-      const max = rf.max != null ? rf.max * mul : '';
-      if (min !== '' || max !== '') out.push({ key: def.key, type, min, max });
-    }
+    const f = decodeFilter(def, fields[def.key]);
+    if (f) out.push(f);
+  }
+  return out;
+}
+
+/** Decode one catalog field's screen value back into a form filter, or `null`
+ *  when it carries no constraint the form can show. Shared by the flat screen
+ *  (`screenToFilters`) and one OR alternative (`screenToOption`). */
+function decodeFilter(def: ScreenerFilterDef, raw: unknown): FundamentalFilter | null {
+  if (raw == null) return null;
+  const type: FilterValueType = def.type ?? 'range';
+  if (type === 'boolean') {
+    return typeof raw === 'boolean' ? { key: def.key, type, value: raw } : null;
+  }
+  if (type === 'multiselect') {
+    return Array.isArray(raw) && raw.length ? { key: def.key, type, values: raw as string[] } : null;
+  }
+  if (type === 'daterange') {
+    const dr = raw as DateRange;
+    return dr && (dr.min || dr.max)
+      ? { key: def.key, type, dateMin: dr.min ?? '', dateMax: dr.max ?? '' }
+      : null;
+  }
+  // A bound may come as a number or as a Decimal serialized as text ("15",
+  // "0.02"): both decode to the number. The % ×100 is rounded to 15
+  // significant digits so 0.07 shows as 7, not 7.000000000000001 (÷100 on
+  // save gives back the same value).
+  const rf = raw as Record<string, unknown>;
+  const mul = def.kind === 'pct' ? 100 : 1;
+  const bound = (v: unknown): number | '' => {
+    if (v == null || v === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? Number((n * mul).toPrecision(15)) : '';
+  };
+  const min = bound(rf.min);
+  const max = bound(rf.max);
+  return min !== '' || max !== '' ? { key: def.key, type, min, max } : null;
+}
+
+/** Screener request defaults the backend serializes into every mini-screen
+ *  (`limit` / `offset` / `sort_by` / `sort_order`). Inside an OR alternative
+ *  they are not a condition: never shown, never re-emitted (#386). */
+const OPTION_PAGINATION_DEFAULTS: Readonly<Record<string, unknown>> = {
+  limit: 50,
+  offset: 0,
+  sort_by: 'ticker',
+  sort_order: 'asc',
+};
+
+/** A value that constrains nothing: null, an empty list, or an object whose
+ *  every member is null (e.g. `{min: null, max: null}`). */
+function isNoCondition(raw: unknown): boolean {
+  if (raw == null) return true;
+  if (Array.isArray(raw)) return raw.length === 0;
+  if (typeof raw === 'object') return Object.values(raw as object).every((v) => v == null);
+  return false;
+}
+
+/** Decode one OR alternative (#386) WITHOUT losing anything: every key of the
+ *  mini-screen, in its original order, becomes either an editable catalog
+ *  filter (a field offered in this section) or an opaque read-only entry
+ *  (`{opaque: true, key, raw}`) that `addOptionEntries` writes back verbatim.
+ *  What the backend serializes and is not a condition — keys set to null and
+ *  the pagination defaults — is skipped, so the emitted spec stays as today. */
+function screenToOption(fields: Record<string, unknown>, section: FilterSection): FilterOption {
+  const out: FilterOption = [];
+  for (const [key, raw] of Object.entries(fields ?? {})) {
+    if (isNoCondition(raw)) continue;
+    if (key in OPTION_PAGINATION_DEFAULTS && OPTION_PAGINATION_DEFAULTS[key] === raw) continue;
+    const def = FIELD_BY_KEY.get(key as ScreenerFieldKey);
+    const decoded = def && sectionAllows(def, section) ? decodeFilter(def, raw) : null;
+    out.push(decoded ?? { opaque: true, key, raw });
   }
   return out;
 }
 
 /** Reverse of `addRuleEntries`: rebuild a screen's rule list — loose filters
- *  PLUS its `any_of` groups — back into the form's `RuleEntry[]`. Each
- *  option is decoded with the same `screenToFilters` used for a flat screen
- *  (an option IS one), so a group round-trips through the exact catalog the
- *  form understands. A group is best-effort DROPPED (not partially shown)
- *  when it doesn't survive with >= 2 options that each decode to at least one
- *  recognized filter — e.g. an option written by some other client with a
- *  non-catalog or non-PIT-safe field — mirroring the existing
- *  `unsupportedUniverseFilters` posture for fields this form doesn't expose.
- *  Nothing writes `any_of` outside this builder today, so that path is
- *  defense-in-depth, not the common case. */
+ *  PLUS its `any_of` groups — back into the form's `RuleEntry[]`. Loose
+ *  filters decode through the catalog (`screenToFilters`; what it doesn't
+ *  know stays out and feeds the top-level "live-only filters" notice). Each
+ *  OR alternative decodes through `screenToOption`, which keeps EVERY
+ *  condition — the ones the form can't edit as opaque read-only entries — so
+ *  opening and saving a strategy returns the same `any_of` (#386). A group is
+ *  dropped only when it doesn't have >= 2 alternatives with at least one
+ *  condition each, which the backend never stores. */
 function screenToRuleEntries(fields: Record<string, unknown>, section: FilterSection): RuleEntry[] {
   const loose: RuleEntry[] = screenToFilters(fields, section);
   const anyOf = fields.any_of as { options: Record<string, unknown>[] }[] | undefined;
   const groups: FilterGroup[] = (anyOf ?? [])
     .map((g) => ({
       id: newGroupId(),
-      options: (g.options ?? []).map((opt) => screenToFilters(opt, section)),
+      options: (g.options ?? []).map((opt) => screenToOption(opt, section)),
     }))
     .filter((g) => g.options.length >= 2 && g.options.every((opt) => opt.length > 0));
   return [...loose, ...groups];
