@@ -564,6 +564,21 @@ test.describe('Builder — comparaciones en el formulario (#388)', () => {
     });
   });
 
+  test('E7b: un basket que ya no existe se explica en texto, sin el código interno', async ({ page }) => {
+    await setup(page, {
+      createError: {
+        status: 422,
+        json: { detail: { code: 'basket_not_found', basket_id: '33333333-3333-3333-3333-333333333333' } },
+      },
+    });
+    await openNew(page, 'E2E 388 E7b');
+    await page.getByRole('button', { name: 'Save & backtest' }).click();
+    const err = page.getByTestId('sb-server-error');
+    await expect(err).toHaveCount(1);
+    await expect(err).toContainText('basket no longer exists');
+    await expect(err).not.toContainText('basket_not_found');
+  });
+
   test('E8: selection_filters y hold_filters, con «Copy from universe» y la marca de diferencias', async ({ page }) => {
     const m = await setup(page);
     await openNew(page, 'E2E 388 E8');

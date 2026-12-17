@@ -83,7 +83,15 @@ export function specRejections(detail: unknown): SpecRejection[] {
   for (const it of items) {
     if (it == null) continue;
     const obj = typeof it === 'object' ? (it as Record<string, unknown>) : null;
-    const raw = obj ? (typeof obj.msg === 'string' ? obj.msg : typeof obj.message === 'string' ? obj.message : JSON.stringify(obj)) : String(it);
+    const raw = !obj
+      ? String(it)
+      : typeof obj.msg === 'string'
+        ? obj.msg
+        : typeof obj.message === 'string'
+          ? obj.message
+          : obj.code === 'basket_not_found'
+            ? "This strategy's basket no longer exists or you don't have access to it."
+            : 'The strategy was rejected.';
     const message = raw.replace(/^Value error,\s*/, '');
     out.push({ section: sectionOf(obj?.loc, message), message });
   }
