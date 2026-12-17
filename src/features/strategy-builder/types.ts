@@ -339,6 +339,9 @@ export function isCatalogFilter(entry: RuleEntry | OptionEntry): entry is Fundam
   return !isFilterGroup(entry) && !isComparisonRule(entry) && !isOpaqueEntry(entry);
 }
 
+/** The three rule lists of the form (#388: where a backend 422 is shown). */
+export type RuleSectionKey = 'additionalRules' | 'selectionFilters' | 'holdFilters';
+
 /** Wire shape of one `any_of` group (mirrors the backend's `OrGroup`: >= 2
  *  mini-screens, enforced by the backend — the builder enforces it too by
  *  construction, see `FundamentalFilterGroup`'s group/ungroup logic). */

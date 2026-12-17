@@ -4,12 +4,13 @@ import { X } from 'lucide-react';
 
 import { useScreenerOptions } from '@/features/screener';
 
+import { useComparisonFields } from '../hooks/useComparisonFields';
 import {
   FILTER_CATEGORIES,
-  formatComparison,
   formatFilterValue,
   formatRange,
   isEmptyFilter,
+  MAX_COMPARISONS,
   newGroupId,
   SCREENER_FILTERS,
   SECTORS_LIST,
@@ -27,6 +28,8 @@ import type {
   RuleEntry,
   ScreenerFieldKey,
 } from '../types';
+import { ComparisonAltField, ComparisonChip, READONLY_COMPARISON_WHY } from './ComparisonChip';
+import { ComparisonModal } from './ComparisonModal';
 import { FilterChip, SelectionFilterModal } from './SelectionFilterModal';
 
 interface Props {
@@ -43,6 +46,9 @@ interface Props {
    *  hold conditions mark what differs from the universe (#310). Every loose
    *  chip of an instance that passes this gets `data-differs="true|false"`. */
   differs?: ReadonlySet<ScreenerFieldKey>;
+  /** Loose COMPARISON ids differing from the reference screen (#388, the
+   *  comparison counterpart of `differs` — `holdComparisonDiffIds`). */
+  differsComparisons?: ReadonlySet<string>;
 }
 
 /** Which single field the modal is editing/adding. `loose` is a top-level
@@ -54,6 +60,22 @@ type EditTarget =
   | { kind: 'loose'; key: ScreenerFieldKey }
   | { kind: 'option'; groupId: string; index: number; field: number; key: ScreenerFieldKey }
   | { kind: 'draft'; index: number; key: ScreenerFieldKey };
+
+/** Which comparison the comparison modal is editing (#388): a loose one (`id`
+ *  null = new), one entry of an OR alternative (`index === -1` = append a new
+ *  alternative) or a slot of the draft group. */
+type CmpTarget =
+  | { kind: 'loose'; id: string | null }
+  | { kind: 'option'; groupId: string; index: number; field: number }
+  | { kind: 'draft'; index: number };
+
+/** Value of the «Comparison…» entry of the OR alternative pickers. */
+const COMPARISON_PICK = '__comparison__';
+
+/** Selection key of a loose rule for «Group as OR»: filters by key (they are
+ *  unique per screen), comparisons by id (two on the same field are legal). */
+type LooseRule = FundamentalFilter | ComparisonRule;
+const selKey = (r: LooseRule): string => (isComparisonRule(r) ? `c:${r.id}` : `f:${r.key}`);
 
 /** Why a group can't be dissolved (#386 d): an alternative that would become
  *  loose rows holds a condition this form only shows read-only — a loose rule
@@ -75,7 +97,7 @@ const asLoose = (opts: FilterOption[]): (FundamentalFilter | ComparisonRule)[] =
  *  que el backend rechace con 422. El borrador se promueve a `FilterGroup` real
  *  en cuanto sus dos huecos están llenos, y hasta entonces no existe para el
  *  spec, para `ruleListError` ni para el guardado. */
-type DraftGroup = (FundamentalFilter | null)[];
+type DraftGroup = (FundamentalFilter | ComparisonRule | null)[];
 
 /** A self-contained group of range / boolean / multiselect / daterange filters:
  *  active chips, an "add a filter" selector (the SCREENER_FILTERS catalog grouped by
@@ -84,11 +106,22 @@ type DraftGroup = (FundamentalFilter | null)[];
  *  universe "Additional rules" and the post-universe "Selection rules" — each
  *  instance owns its own open-modal/selection state, so the same catalog drives two
  *  independent rule lists. */
-export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, differs }: Props) {
+export function FundamentalFilterGroup({
+  rules,
+  onChange,
+  section,
+  emptyHint,
+  differs,
+  differsComparisons,
+}: Props) {
   // Which alternative the modal is editing (null = closed). Local to this group.
   const [editing, setEditing] = useState<EditTarget | null>(null);
-  // Loose (ungrouped) rule keys checked to be combined into a new OR group.
-  const [selected, setSelected] = useState<ReadonlySet<ScreenerFieldKey>>(new Set());
+  // Which comparison the comparison modal is editing (#388; null = closed).
+  const [cmpEditing, setCmpEditing] = useState<CmpTarget | null>(null);
+  const comparisonCatalog = useComparisonFields();
+  // Loose (ungrouped) rules checked to be combined into a new OR group, by
+  // `selKey` (#388: comparisons are selectable too, by id).
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // Grupo OR a medio construir (null = ninguno). Dos huecos al nacer: el mínimo
   // que el backend exige, dicho por la forma en vez de por un error posterior.
   const [draft, setDraft] = useState<DraftGroup | null>(null);
@@ -99,6 +132,8 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
 
   const looseRules = rules.filter(isCatalogFilter);
   const looseKeys = new Set(looseRules.map((f) => f.key));
+  const looseComparisons = rules.filter(isComparisonRule);
+  const selectableCount = looseRules.length + looseComparisons.length;
   // Only LOOSE keys collide (they write into the same flat screen object) — a
   // key already used inside a group's own alternative is a different,
   // independent mini-screen, so it stays offered here (see
@@ -120,14 +155,31 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
   const groupIndex = (groupId: string) =>
     rules.findIndex((r) => isFilterGroup(r) && r.id === groupId);
 
-  const removeLoose = (key: ScreenerFieldKey) => {
-    onChange(rules.filter((r) => !isCatalogFilter(r) || r.key !== key));
+  const unselect = (k: string) =>
     setSelected((s) => {
-      if (!s.has(key)) return s;
+      if (!s.has(k)) return s;
       const next = new Set(s);
-      next.delete(key);
+      next.delete(k);
       return next;
     });
+
+  const removeLoose = (key: ScreenerFieldKey) => {
+    onChange(rules.filter((r) => !isCatalogFilter(r) || r.key !== key));
+    unselect(`f:${key}`);
+  };
+
+  const removeComparison = (id: string) => {
+    onChange(rules.filter((r) => !isComparisonRule(r) || r.id !== id));
+    unselect(`c:${id}`);
+  };
+
+  /** Add a new loose comparison or replace one in place (by id). */
+  const upsertComparison = (next: ComparisonRule) => {
+    if (looseComparisons.some((c) => c.id === next.id)) {
+      onChange(rules.map((r) => (isComparisonRule(r) && r.id === next.id ? next : r)));
+    } else {
+      onChange([...rules, next]);
+    }
   };
 
   // Add-or-update a LOOSE filter from the modal (pre-#173 behavior): an
@@ -146,7 +198,7 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
     }
   };
 
-  const toggleSelect = (key: ScreenerFieldKey) =>
+  const toggleSelect = (key: string) =>
     setSelected((s) => {
       const next = new Set(s);
       if (next.has(key)) next.delete(key);
@@ -160,8 +212,10 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
    *  group is appended rather than spliced back into the original slot. */
   const groupSelected = () => {
     if (selected.size < 2) return;
-    const toGroup = looseRules.filter((f) => selected.has(f.key));
-    const rest = rules.filter((r) => !isCatalogFilter(r) || !selected.has(r.key));
+    const isSelected = (r: RuleEntry): r is LooseRule =>
+      (isCatalogFilter(r) || isComparisonRule(r)) && selected.has(selKey(r));
+    const toGroup = rules.filter(isSelected);
+    const rest = rules.filter((r) => !isSelected(r));
     const group: FilterGroup = { id: newGroupId(), options: toGroup.map((f) => [f]) };
     onChange([...rest, group]);
     setSelected(new Set());
@@ -232,12 +286,17 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
    *  editable or read-only — stay as they were). `index === -1` appends a new
    *  single-field alternative; an empty applied value removes just that field
    *  (same "empty apply == remove" idiom as `upsertLoose`), via `removeField`. */
-  const applyOption = (groupId: string, index: number, field: number, next: FundamentalFilter) => {
+  const applyOption = (
+    groupId: string,
+    index: number,
+    field: number,
+    next: FundamentalFilter | ComparisonRule,
+  ) => {
     const idx = groupIndex(groupId);
     if (idx < 0) return;
     const group = rules[idx] as FilterGroup;
-    const def = SCREENER_FILTERS.find((f) => f.key === next.key);
-    const empty = !def || isEmptyFilter(next, def);
+    const def = isComparisonRule(next) ? undefined : SCREENER_FILTERS.find((f) => f.key === next.key);
+    const empty = isComparisonRule(next) ? false : !def || isEmptyFilter(next, def);
     if (index < 0) {
       if (empty) return; // nothing to add
       setEntryAt(idx, { ...group, options: [...group.options, [next]] });
@@ -265,12 +324,16 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
    *  PROMUEVE a un `FilterGroup` real en `rules` y desaparece — a partir de ahí
    *  lo gobierna `OrGroupBox` como cualquier otro grupo. Un valor vacío limpia
    *  el hueco en vez de promover. */
-  const applyDraft = (index: number, next: FundamentalFilter) => {
+  const applyDraft = (index: number, next: FundamentalFilter | ComparisonRule) => {
     if (!draft) return;
-    const def = SCREENER_FILTERS.find((f) => f.key === next.key);
     const slots = draft.slice();
-    slots[index] = !def || isEmptyFilter(next, def) ? null : next;
-    const filled = slots.filter((s): s is FundamentalFilter => s !== null);
+    if (isComparisonRule(next)) {
+      slots[index] = next;
+    } else {
+      const def = SCREENER_FILTERS.find((f) => f.key === next.key);
+      slots[index] = !def || isEmptyFilter(next, def) ? null : next;
+    }
+    const filled = slots.filter((s): s is FundamentalFilter | ComparisonRule => s !== null);
     if (filled.length >= 2) {
       onChange([...rules, { id: newGroupId(), options: filled.map((f) => [f]) }]);
       setDraft(null);
@@ -286,7 +349,10 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
   const editingFilter: FundamentalFilter | null = (() => {
     if (!editing) return null;
     if (editing.kind === 'loose') return looseRules.find((f) => f.key === editing.key) ?? null;
-    if (editing.kind === 'draft') return draft?.[editing.index] ?? null;
+    if (editing.kind === 'draft') {
+      const slot = draft?.[editing.index];
+      return slot && isCatalogFilter(slot) ? slot : null;
+    }
     const group = rules.find((r): r is FilterGroup => isFilterGroup(r) && r.id === editing.groupId);
     const entry = group?.options[editing.index]?.[editing.field];
     return entry && isCatalogFilter(entry) ? entry : null;
@@ -304,6 +370,30 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
       ? (options?.[editingDef.optionsKey] ?? (editingDef.optionsKey === 'sectors' ? SECTORS_LIST : []))
       : undefined;
 
+  // ---- comparison modal wiring (#388) ----
+  const cmpInitial: ComparisonRule | null = (() => {
+    if (!cmpEditing) return null;
+    if (cmpEditing.kind === 'loose') {
+      return cmpEditing.id ? (looseComparisons.find((c) => c.id === cmpEditing.id) ?? null) : null;
+    }
+    if (cmpEditing.kind === 'draft') {
+      const slot = draft?.[cmpEditing.index];
+      return slot && isComparisonRule(slot) ? slot : null;
+    }
+    if (cmpEditing.index < 0) return null;
+    const group = rules.find((r): r is FilterGroup => isFilterGroup(r) && r.id === cmpEditing.groupId);
+    const entry = group?.options[cmpEditing.index]?.[cmpEditing.field];
+    return entry && isComparisonRule(entry) ? entry : null;
+  })();
+  const applyComparison = (next: ComparisonRule) => {
+    if (!cmpEditing) return;
+    if (cmpEditing.kind === 'loose') upsertComparison(next);
+    else if (cmpEditing.kind === 'draft') applyDraft(cmpEditing.index, next);
+    else applyOption(cmpEditing.groupId, cmpEditing.index, cmpEditing.field, next);
+    setCmpEditing(null);
+  };
+  const anyReadOnlyComparison = looseComparisons.some((c) => c.readOnly);
+
   return (
     <>
       {rules.length > 0 && (
@@ -318,29 +408,37 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
                 onEditOption={(index, field, key) =>
                   setEditing({ kind: 'option', groupId: rule.id, index, field, key })
                 }
+                onEditComparison={(index, field) =>
+                  setCmpEditing({ kind: 'option', groupId: rule.id, index, field })
+                }
                 onAddOption={(key) =>
                   setEditing({ kind: 'option', groupId: rule.id, index: -1, field: -1, key })
                 }
+                onAddComparison={() => setCmpEditing({ kind: 'option', groupId: rule.id, index: -1, field: -1 })}
                 onRemoveOption={(index) => removeOption(rule.id, index)}
                 onRemoveField={(index, field) => removeField(rule.id, index, field)}
                 onUngroup={() => ungroup(rule)}
               />
             ) : isComparisonRule(rule) ? (
-              // #387: shown read-only until the comparison editor (#388).
               <ComparisonChip
                 key={rule.id}
                 rule={rule}
-                onRemove={() => onChange(rules.filter((r) => r !== rule))}
+                selectable={selectableCount >= 2}
+                checked={selected.has(selKey(rule))}
+                onToggle={() => toggleSelect(selKey(rule))}
+                differs={differsComparisons ? differsComparisons.has(rule.id) : undefined}
+                onEdit={() => setCmpEditing({ kind: 'loose', id: rule.id })}
+                onRemove={() => removeComparison(rule.id)}
               />
             ) : (
               <SelectableFilterChip
                 key={rule.key}
                 def={SCREENER_FILTERS.find((f) => f.key === rule.key)}
                 filter={rule}
-                selectable={looseRules.length >= 2}
+                selectable={selectableCount >= 2}
                 differs={differs ? differs.has(rule.key) : undefined}
-                checked={selected.has(rule.key)}
-                onToggle={() => toggleSelect(rule.key)}
+                checked={selected.has(selKey(rule))}
+                onToggle={() => toggleSelect(selKey(rule))}
                 onClick={() => setEditing({ kind: 'loose', key: rule.key })}
                 onRemove={() => removeLoose(rule.key)}
               />
@@ -348,15 +446,28 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
           )}
         </div>
       )}
+      {anyReadOnlyComparison && (
+        <div className="sb-fund-add-hint" data-testid="sb-comparison-readonly-hint" style={{ marginTop: 6 }}>
+          {READONLY_COMPARISON_WHY}
+        </div>
+      )}
 
       {draft && (
         <div className="sb-or-draft" data-testid="sb-or-draft" style={{ marginTop: 10 }}>
           {draft.map((slot, i) => {
-            const def = slot ? SCREENER_FILTERS.find((d) => d.key === slot.key) : undefined;
+            const def = slot && isCatalogFilter(slot) ? SCREENER_FILTERS.find((d) => d.key === slot.key) : undefined;
             return (
               <span className="sb-or-alt-wrap" key={i}>
                 {i > 0 && <span className="sb-or-sep">OR</span>}
-                {slot && def ? (
+                {slot && isComparisonRule(slot) ? (
+                  <span className="sb-or-alt">
+                    <ComparisonAltField
+                      rule={slot}
+                      first
+                      onEdit={() => setCmpEditing({ kind: 'draft', index: i })}
+                    />
+                  </span>
+                ) : slot && def && isCatalogFilter(slot) ? (
                   <span className="sb-or-alt">
                     <button
                       type="button"
@@ -375,11 +486,13 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
                       aria-label={`Choose alternative ${i + 1} of the OR group`}
                       data-testid={`sb-or-draft-slot-${i}`}
                       onChange={(e) => {
-                        if (e.target.value)
-                          setEditing({ kind: 'draft', index: i, key: e.target.value as ScreenerFieldKey });
+                        const v = e.target.value;
+                        if (v === COMPARISON_PICK) setCmpEditing({ kind: 'draft', index: i });
+                        else if (v) setEditing({ kind: 'draft', index: i, key: v as ScreenerFieldKey });
                       }}
                     >
                       <option value="">choose a filter…</option>
+                      <option value={COMPARISON_PICK}>Comparison…</option>
                       {allForSection.map((f) => (
                         <option key={f.key} value={f.key}>
                           {f.label}
@@ -408,8 +521,8 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
         </div>
       )}
 
-      {available.length > 0 ? (
-        <div className="sb-fund-add">
+      <div className="sb-fund-add">
+        {available.length > 0 && (
           <div className="sb-select-wrap">
             <select
               className="sb-select"
@@ -433,7 +546,8 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
               })}
             </select>
           </div>
-          <button
+        )}
+        <button
             type="button"
             className="sb-or-new"
             data-testid="sb-or-new"
@@ -446,6 +560,20 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
             </svg>
             OR group
           </button>
+          <button
+            type="button"
+            className="sb-or-new sb-cmp-new"
+            data-testid="sb-cmp-new"
+            onClick={() => setCmpEditing({ kind: 'loose', id: null })}
+            disabled={looseComparisons.length >= MAX_COMPARISONS}
+            title="Compare a field with a number or with another field of the same unit"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Comparison
+          </button>
+          {available.length === 0 && <span className="sb-fund-add-hint">All available fields added.</span>}
           {rules.length === 0 && emptyHint && <span className="sb-fund-add-hint">{emptyHint}</span>}
           {/* Antes aquí vivía "Check 2+ filters above to combine them with OR" — la
               ÚNICA pista de que los grupos existían, y solo con 2+ reglas sueltas.
@@ -456,11 +584,16 @@ export function FundamentalFilterGroup({ rules, onChange, section, emptyHint, di
           <span className="sb-fund-add-hint">
             A group matches if <b>any</b> of its alternatives matches.
           </span>
-        </div>
-      ) : (
-        <div className="sb-fund-add-hint" style={{ marginTop: 12 }}>
-          All available fields added.
-        </div>
+      </div>
+
+      {cmpEditing && (
+        <ComparisonModal
+          initial={cmpInitial}
+          section={section}
+          catalog={comparisonCatalog}
+          onApply={applyComparison}
+          onClose={() => setCmpEditing(null)}
+        />
       )}
 
       {editing && editingDef && (
@@ -600,38 +733,6 @@ function OpaqueField({ entry, first }: { entry: OpaqueEntry; first: boolean }) {
   );
 }
 
-/** A comparison (#387), read-only: its text and a remove button. Editing comes
- *  with #388. */
-function ComparisonChip({ rule, onRemove }: { rule: ComparisonRule; onRemove: () => void }) {
-  return (
-    <span
-      className="sb-comparison-chip"
-      data-testid="sb-comparison"
-      data-comparison-left={rule.left}
-      title="Comparison: read-only here. It is kept unchanged when you save."
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        padding: '3px 4px 3px 10px',
-        border: '1px dashed var(--c-accent)',
-        borderRadius: 100,
-        fontSize: 12,
-      }}
-    >
-      <span>{formatComparison(rule)}</span>
-      <button
-        type="button"
-        aria-label={`Remove comparison ${formatComparison(rule)}`}
-        onClick={onRemove}
-        style={{ padding: 4, border: 0, background: 'none', cursor: 'pointer', color: 'inherit' }}
-      >
-        <X size={11} />
-      </button>
-    </span>
-  );
-}
-
 /** Renders one OR group: its alternatives (each a small AND'd set of entries;
  *  the builder only creates single-field ones, but a stored multi-field one
  *  shows every field — #386 — editable or read-only) separated by an "OR"
@@ -641,7 +742,9 @@ function OrGroupBox({
   available,
   notice,
   onEditOption,
+  onEditComparison,
   onAddOption,
+  onAddComparison,
   onRemoveOption,
   onRemoveField,
   onUngroup,
@@ -651,13 +754,18 @@ function OrGroupBox({
   /** Why the last action on this group was blocked (null = nothing to say). */
   notice: string | null;
   onEditOption: (index: number, field: number, key: ScreenerFieldKey) => void;
+  /** Open the comparison editor on one entry of an alternative (#388). */
+  onEditComparison: (index: number, field: number) => void;
   onAddOption: (key: ScreenerFieldKey) => void;
+  /** Append a new alternative that is a comparison (#388). */
+  onAddComparison: () => void;
   onRemoveOption: (index: number) => void;
-  /** Remove one entry of an alternative (used by the read-only comparisons). */
+  /** Remove one entry of a multi-entry alternative (comparisons, #388). */
   onRemoveField: (index: number, field: number) => void;
   onUngroup: () => void;
 }) {
   const anyOpaque = group.options.some(hasOpaque);
+  const anyReadOnlyComparison = group.options.some((o) => o.some((e) => isComparisonRule(e) && e.readOnly));
   return (
     <div className="sb-or-group" data-testid="sb-or-group">
       {group.options.map((opt, i) => (
@@ -669,26 +777,14 @@ function OrGroupBox({
                 return <OpaqueField key={`${f.key}-${fi}`} entry={f} first={fi === 0} />;
               }
               if (isComparisonRule(f)) {
-                // #387: read-only until the comparison editor (#388).
                 return (
-                  <span
+                  <ComparisonAltField
                     key={f.id}
-                    className="sb-or-alt-field"
-                    data-testid="sb-or-comparison"
-                    title="Comparison: read-only here. It is kept unchanged when you save."
-                    style={{ cursor: 'default' }}
-                  >
-                    {fi > 0 && <span className="sb-or-and">&amp;</span>}
-                    {formatComparison(f)}
-                    <button
-                      type="button"
-                      aria-label={`Remove comparison ${formatComparison(f)}`}
-                      onClick={() => onRemoveField(i, fi)}
-                      style={{ padding: 2, border: 0, background: 'none', cursor: 'pointer', color: 'inherit' }}
-                    >
-                      <X size={10} />
-                    </button>
-                  </span>
+                    rule={f}
+                    first={fi === 0}
+                    onEdit={() => onEditComparison(i, fi)}
+                    onRemove={opt.length > 1 ? () => onRemoveField(i, fi) : undefined}
+                  />
                 );
               }
               const def = SCREENER_FILTERS.find((d) => d.key === f.key);
@@ -723,10 +819,13 @@ function OrGroupBox({
           value=""
           aria-label="Add alternative to OR group"
           onChange={(e) => {
-            if (e.target.value) onAddOption(e.target.value as ScreenerFieldKey);
+            const v = e.target.value;
+            if (v === COMPARISON_PICK) onAddComparison();
+            else if (v) onAddOption(v as ScreenerFieldKey);
           }}
         >
           <option value="">+ OR…</option>
+          <option value={COMPARISON_PICK}>Comparison…</option>
           {available.map((f) => (
             <option key={f.key} value={f.key}>
               {f.label}
@@ -737,6 +836,11 @@ function OrGroupBox({
       <button type="button" className="sb-or-ungroup" onClick={onUngroup}>
         Ungroup
       </button>
+      {anyReadOnlyComparison && (
+        <div className="sb-fund-add-hint" style={{ flexBasis: '100%', width: '100%' }}>
+          {READONLY_COMPARISON_WHY}
+        </div>
+      )}
       {anyOpaque && (
         <div className="sb-fund-add-hint" data-testid="sb-or-opaque-hint" style={{ flexBasis: '100%', width: '100%' }}>
           Conditions marked read-only can't be edited in this section of the form; they are kept

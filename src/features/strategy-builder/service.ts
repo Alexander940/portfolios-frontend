@@ -7,6 +7,7 @@ import type {
   BacktestStatusResponse,
   BacktestSubmitResponse,
   ComparisonFieldsCatalog,
+  RuleSectionKey,
   Layer1Spec,
   RebalanceDetailOut,
   RebalancesIndexResponse,
@@ -35,16 +36,81 @@ export async function listStrategies(): Promise<StrategyListItem[]> {
   return res.data;
 }
 
+/** One message of a 422 that rejected a saved spec (#388), with the rule
+ *  section of the form it points at (`form` = none could be told). */
+export interface SpecRejection {
+  section: RuleSectionKey | 'form';
+  message: string;
+}
+
+/** A 422 from `POST /strategies/` or `PUT /strategies/{id}` (#388): the
+ *  backend rejected the spec. Handled here, not by the global interceptor —
+ *  FastAPI sends `detail` as a list of `{loc, msg}` and `transformAxiosError`
+ *  assumes a string. `rejections` is grouped by form section. */
+export class SpecRejectedError extends Error {
+  readonly status = 422;
+  readonly rejections: SpecRejection[];
+  constructor(detail: unknown) {
+    const rejections = specRejections(detail);
+    super(rejections.map((r) => r.message).join(' ') || 'The server rejected this strategy.');
+    this.name = 'SpecRejectedError';
+    this.rejections = rejections;
+  }
+}
+
+const SECTION_OF_LOC: Record<string, RuleSectionKey> = {
+  universe: 'additionalRules',
+  selection_filters: 'selectionFilters',
+  hold_filters: 'holdFilters',
+};
+
+/** Section a 422 message points at: its `loc` path (`body.spec.<screen>…`),
+ *  else the screen named in the text. */
+function sectionOf(loc: unknown, msg: string): RuleSectionKey | 'form' {
+  if (Array.isArray(loc)) {
+    const i = loc.indexOf('spec');
+    const screen = i >= 0 ? loc[i + 1] : undefined;
+    if (typeof screen === 'string' && screen in SECTION_OF_LOC) return SECTION_OF_LOC[screen];
+  }
+  const named = ['selection_filters', 'hold_filters', 'universe'].find((k) => msg.includes(k));
+  return named ? SECTION_OF_LOC[named] : 'form';
+}
+
+/** `detail` of a spec 422 → one message per entry ("Value error, " dropped). */
+export function specRejections(detail: unknown): SpecRejection[] {
+  const items = Array.isArray(detail) ? detail : [detail];
+  const out: SpecRejection[] = [];
+  for (const it of items) {
+    if (it == null) continue;
+    const obj = typeof it === 'object' ? (it as Record<string, unknown>) : null;
+    const raw = !obj
+      ? String(it)
+      : typeof obj.msg === 'string'
+        ? obj.msg
+        : typeof obj.message === 'string'
+          ? obj.message
+          : obj.code === 'basket_not_found'
+            ? "This strategy's basket no longer exists or you don't have access to it."
+            : 'The strategy was rejected.';
+    const message = raw.replace(/^Value error,\s*/, '');
+    out.push({ section: sectionOf(obj?.loc, message), message });
+  }
+  return out;
+}
+
+const accept422 = { validateStatus: (st: number) => (st >= 200 && st < 300) || st === 422 };
+
 export async function createStrategy(
   name: string,
   spec: StrategySpec,
   description?: string,
 ): Promise<StrategyCreatedResponse> {
-  const res = await apiClient.post<StrategyCreatedResponse>('/strategies/', {
-    name,
-    description,
-    spec,
-  });
+  const res = await apiClient.post<StrategyCreatedResponse>(
+    '/strategies/',
+    { name, description, spec },
+    accept422,
+  );
+  if (res.status === 422) throw new SpecRejectedError((res.data as unknown as { detail?: unknown })?.detail);
   return res.data;
 }
 
@@ -81,10 +147,12 @@ export async function updateStrategy(
   name: string,
   spec: StrategySpec,
 ): Promise<StrategyUpdatedResponse> {
-  const res = await apiClient.put<StrategyUpdatedResponse>(`/strategies/${strategyId}`, {
-    name,
-    spec,
-  });
+  const res = await apiClient.put<StrategyUpdatedResponse>(
+    `/strategies/${strategyId}`,
+    { name, spec },
+    accept422,
+  );
+  if (res.status === 422) throw new SpecRejectedError((res.data as unknown as { detail?: unknown })?.detail);
   return res.data;
 }
 
