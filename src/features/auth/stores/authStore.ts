@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { AuthStore, LoginCredentials, RegisterData } from '../types';
+import type {
+  AuthStore,
+  ChangePasswordData,
+  LoginCredentials,
+  RegisterData,
+} from '../types';
 import { authService } from '../services/authService';
 import { configureAxiosAuth } from '@/lib/axios';
 import { isApiError } from '@/lib/apiErrors';
@@ -133,6 +138,20 @@ export const useAuthStore = create<AuthStore>()(
 
           throw error;
         }
+      },
+
+      /**
+       * Change the password of the signed-in user
+       * The API answers with a fresh token: it replaces the current one in the
+       * same storage (localStorage when "remember me" was used, otherwise
+       * sessionStorage). `user`, `isAuthenticated` and the global `error` are
+       * left alone; errors go to the caller.
+       */
+      changePassword: async (data: ChangePasswordData) => {
+        const { access_token: token } = await authService.changePassword(data);
+        const remembered = localStorage.getItem(TOKEN_STORAGE_KEY) !== null;
+        saveTokenToStorage(token, remembered);
+        set({ accessToken: token });
       },
 
       /**

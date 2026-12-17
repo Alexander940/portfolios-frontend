@@ -5,6 +5,7 @@ import type {
   RegisterData,
   RegisterApiResponse,
   CurrentUserResponse,
+  ChangePasswordData,
 } from '../types';
 
 /**
@@ -17,6 +18,7 @@ import type {
  * - POST /auth/register - Register new user (JSON)
  * - POST /auth/login - Login (form-urlencoded, OAuth2 flow)
  * - GET /auth/me - Get current user (requires auth)
+ * - POST /auth/change-password - Change own password (requires auth, JSON)
  */
 
 export const authService = {
@@ -79,6 +81,28 @@ export const authService = {
    */
   async getCurrentUser(): Promise<CurrentUserResponse> {
     const response = await apiClient.get<CurrentUserResponse>('/auth/me');
+    return response.data;
+  },
+
+  /**
+   * Change the current user's password
+   *
+   * POST /auth/change-password
+   * Content-Type: application/json
+   * Requires: Authorization: Bearer <token>
+   *
+   * A wrong current password answers 400 (not 401, so the axios interceptor
+   * does not end the session).
+   *
+   * @param data - Current and new password
+   * @returns A new access token for this session
+   */
+  async changePassword(data: ChangePasswordData): Promise<LoginApiResponse> {
+    const response = await apiClient.post<LoginApiResponse>(
+      '/auth/change-password',
+      data
+    );
+
     return response.data;
   },
 };
