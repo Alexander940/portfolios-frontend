@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, Plus } from 'lucide-react';
-import { useAuth } from '@/features/auth';
+import { KeyRound, LogOut, Plus } from 'lucide-react';
+import { ChangePasswordModal, useAuth, useModalStore } from '@/features/auth';
 import { NotificationsBell } from '@/features/alerts';
 import { SearchBar } from './SearchBar';
 import { SymbolModal } from '@/components/symbol';
@@ -11,10 +11,11 @@ import type { SymbolSearchResult } from '@/services/symbolService';
  * Topbar — sits above the main content, beside the sidebar.
  *
  * Holds the global ticker search, alerts bell, and user avatar with a
- * dropdown that exposes logout.
+ * dropdown that exposes «Change password» and logout.
  */
 export function Topbar() {
   const { user, logout } = useAuth();
+  const openModal = useModalStore((s) => s.openModal);
   const navigate = useNavigate();
   const [selectedSymbol, setSelectedSymbol] = useState<SymbolSearchResult | null>(
     null,
@@ -80,6 +81,18 @@ export function Topbar() {
               role="menuitem"
               onClick={() => {
                 setMenuOpen(false);
+                openModal('change-password');
+              }}
+            >
+              <KeyRound size={14} />
+              <span>Change password</span>
+            </button>
+            <button
+              type="button"
+              className="user-menu-item"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
                 logout();
               }}
             >
@@ -89,6 +102,8 @@ export function Topbar() {
           </div>
         )}
       </div>
+
+      <ChangePasswordModal />
 
       {selectedSymbol && (
         <SymbolModal

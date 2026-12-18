@@ -32,6 +32,17 @@ export interface RegisterData {
   last_name?: string;
 }
 
+/**
+ * Password change data
+ * POST /auth/change-password - expects JSON body.
+ * Answers 200 with a fresh `LoginApiResponse` (the old token stops working
+ * once session invalidation is deployed) and 400 for a wrong current password.
+ */
+export interface ChangePasswordData {
+  current_password: string;
+  new_password: string;
+}
+
 // =============================================================================
 // Response Types
 // =============================================================================
@@ -88,6 +99,12 @@ export interface AuthState {
 export interface AuthActions {
   login: (credentials: LoginCredentials) => Promise<void>;
   register: (data: RegisterData) => Promise<void>;
+  /**
+   * Change the signed-in user's password and keep the session alive with the
+   * token the API returns. Errors are thrown to the caller (the modal), never
+   * written to the global `error`.
+   */
+  changePassword: (data: ChangePasswordData) => Promise<void>;
   logout: () => void;
   clearError: () => void;
   setUser: (user: User) => void;

@@ -1,5 +1,10 @@
 // Components
-export { LoginForm, RegisterForm, RegisterModal } from './components';
+export {
+  LoginForm,
+  RegisterForm,
+  RegisterModal,
+  ChangePasswordModal,
+} from './components';
 
 // Hooks
 export { useAuth } from './hooks';
@@ -16,6 +21,7 @@ export type {
   LoginApiResponse,
   RegisterData,
   RegisterApiResponse,
+  ChangePasswordData,
   CurrentUserResponse,
   AuthState,
   AuthStore,
