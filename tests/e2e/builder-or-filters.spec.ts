@@ -191,7 +191,7 @@ test.describe('Builder — grupos OR en Additional/Selection rules (#173)', () =
     await page.locator('.sb-card', { hasText: 'E2E Legacy No OR' }).locator('button[title="Edit"]').click();
 
     // Loads exactly as before #173: one plain "Rating" chip, no OR group box.
-    await expect(additionalRulesBox(page).getByText('Rating', { exact: false })).toBeVisible();
+    await expect(additionalRulesBox(page).getByRole('button', { name: /^Rating:/ })).toBeVisible();
     await expect(page.locator('.sb-or-group')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Save & backtest' }).click();
@@ -223,8 +223,8 @@ test.describe('Builder — grupos OR en Additional/Selection rules (#173)', () =
     const groupBox = box.locator('.sb-or-group');
     await expect(groupBox).toHaveCount(1);
     await expect(groupBox.getByText('OR', { exact: true })).toBeVisible();
-    await expect(groupBox.getByText('Trend Strength', { exact: false })).toBeVisible();
-    await expect(groupBox.getByText('Smart Momentum', { exact: false })).toBeVisible();
+    await expect(groupBox.getByRole('button', { name: /^Trend Strength:/ })).toBeVisible();
+    await expect(groupBox.getByRole('button', { name: /^Smart Momentum:/ })).toBeVisible();
 
     await page.getByRole('button', { name: 'Save & backtest' }).click();
     await expect(page.getByTestId('sb-results')).toBeVisible();

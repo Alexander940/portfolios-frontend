@@ -171,7 +171,7 @@ test.describe('Builder — botón permanente de grupo OR', () => {
     await mockApi(page, [strategyRow('sid-btn', name, {})]);
     await page.goto('/dashboard/builder');
     await page.locator('.sb-card', { hasText: name }).locator('button[title="Edit"]').click();
-    await page.getByRole('button', { name: /Investment universe/ }).click();
+    await expect(page.locator('.sb-section', { hasText: 'Investment universe' }).first()).not.toHaveClass(/collapsed/);
 
     // Con CERO reglas el botón ya está: es lo que la versión anterior no tenía.
     await expect(page.getByTestId('sb-or-new').first()).toBeVisible();
@@ -183,7 +183,7 @@ test.describe('Builder — botón permanente de grupo OR', () => {
     const calls = await mockApi(page, [strategyRow('sid-flow', name, {})]);
     await page.goto('/dashboard/builder');
     await page.locator('.sb-card', { hasText: name }).locator('button[title="Edit"]').click();
-    await page.getByRole('button', { name: /Investment universe/ }).click();
+    await expect(page.locator('.sb-section', { hasText: 'Investment universe' }).first()).not.toHaveClass(/collapsed/);
 
     await page.getByTestId('sb-or-new').first().click();
     const draft = page.getByTestId('sb-or-draft');
@@ -222,7 +222,7 @@ test.describe('Builder — botón permanente de grupo OR', () => {
     const calls = await mockApi(page, [strategyRow('sid-draft', name, {})]);
     await page.goto('/dashboard/builder');
     await page.locator('.sb-card', { hasText: name }).locator('button[title="Edit"]').click();
-    await page.getByRole('button', { name: /Investment universe/ }).click();
+    await expect(page.locator('.sb-section', { hasText: 'Investment universe' }).first()).not.toHaveClass(/collapsed/);
 
     await page.getByTestId('sb-or-new').first().click();
     await page.getByTestId('sb-or-draft').getByTestId('sb-or-draft-slot-0').selectOption('rating');
@@ -243,7 +243,7 @@ test.describe('Builder — botón permanente de grupo OR', () => {
     await mockApi(page, [strategyRow('sid-cancel', name, {})]);
     await page.goto('/dashboard/builder');
     await page.locator('.sb-card', { hasText: name }).locator('button[title="Edit"]').click();
-    await page.getByRole('button', { name: /Investment universe/ }).click();
+    await expect(page.locator('.sb-section', { hasText: 'Investment universe' }).first()).not.toHaveClass(/collapsed/);
 
     await page.getByTestId('sb-or-new').first().click();
     await expect(page.getByTestId('sb-or-draft')).toBeVisible();

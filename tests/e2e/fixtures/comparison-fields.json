@@ -1,0 +1,152 @@
+{
+  "operators": [
+    {
+      "key": "gt",
+      "symbol": ">"
+    },
+    {
+      "key": "gte",
+      "symbol": "≥"
+    },
+    {
+      "key": "lt",
+      "symbol": "<"
+    },
+    {
+      "key": "lte",
+      "symbol": "≤"
+    }
+  ],
+  "groups": [
+    {
+      "key": "pct_points",
+      "label": "Puntos porcentuales",
+      "fields": [
+        "return_1w",
+        "return_1m",
+        "return_3m",
+        "return_6m",
+        "return_12m",
+        "return_ytd",
+        "volatility_252d",
+        "sm_long_pct",
+        "sm_short_pct",
+        "cycle_retracement_pct",
+        "off_high_52w_pct"
+      ]
+    },
+    {
+      "key": "fraction",
+      "label": "Fracción (márgenes y crecimientos)",
+      "fields": [
+        "gross_margin",
+        "operating_margin",
+        "revenue_growth_3m",
+        "revenue_growth_12m",
+        "earnings_growth_3m",
+        "earnings_growth_12m",
+        "eps_minus_rev_growth_3m",
+        "eps_minus_rev_growth_12m"
+      ]
+    },
+    {
+      "key": "multiple",
+      "label": "Múltiplos de valoración",
+      "fields": [
+        "pe_ratio",
+        "ps_ratio",
+        "pb_ratio",
+        "pcf_ratio",
+        "pd_ratio"
+      ]
+    },
+    {
+      "key": "sharpe",
+      "label": "Sharpe",
+      "fields": [
+        "sharpe_6m",
+        "sharpe_12m"
+      ]
+    },
+    {
+      "key": "adx",
+      "label": "ADX",
+      "fields": [
+        "adx",
+        "adxr"
+      ]
+    },
+    {
+      "key": "sm_points",
+      "label": "Smart Momentum (puntos)",
+      "fields": [
+        "sm_long_points",
+        "sm_short_points"
+      ]
+    },
+    {
+      "key": "sm_ratio",
+      "label": "Smart Momentum (ratio)",
+      "fields": [
+        "sm_long_ratio",
+        "sm_short_ratio",
+        "sm_long_peak_ratio",
+        "sm_short_peak_ratio"
+      ]
+    },
+    {
+      "key": "runway",
+      "label": "Runway",
+      "fields": [
+        "price_runway",
+        "time_runway",
+        "trend_runway"
+      ]
+    },
+    {
+      "key": "price_raw",
+      "label": "Precio del día",
+      "fields": [
+        "open",
+        "high",
+        "low",
+        "close"
+      ]
+    }
+  ],
+  "number_only": [
+    "smart_momentum",
+    "retracement",
+    "trend_strength",
+    "days_since_rating",
+    "rating",
+    "market_cap",
+    "peg_ratio_trailing",
+    "free_cash_flow",
+    "slope_clenow_90d",
+    "slope_r2_90d",
+    "slope_logreg_90d",
+    "slope_tema_90d",
+    "bull_cycle_origin_price",
+    "tracking_low",
+    "days_in_cycle",
+    "trend_high",
+    "trend_low",
+    "fss",
+    "trade",
+    "trade_dir",
+    "volume",
+    "liquidity_usd_m",
+    "mfi_14",
+    "rvi",
+    "aroon_oscillator",
+    "atr",
+    "atr_calm",
+    "vmc_z_score",
+    "tema_30",
+    "maa",
+    "kama_er",
+    "news_score",
+    "news_evidence"
+  ]
+}
