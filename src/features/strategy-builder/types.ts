@@ -227,12 +227,85 @@ export interface FundamentalFilter {
   dateMax?: string; // daterange (ISO)
 }
 
-/** One alternative inside an OR group (issue #173): a small set of catalog
- *  filters ANDed together — mirrors one backend `any_of[].options[]`
- *  mini-screen. The builder UI only ever creates/edits single-field
- *  alternatives (arrays of length 1), but a multi-field one — e.g. reloaded
- *  from a spec some other client wrote — round-trips through the same shape. */
-export type FilterOption = FundamentalFilter[];
+/** Una condición de una alternativa OR que el formulario NO sabe editar ahí
+ *  (#386): un campo fuera del catálogo de esa sección (el tamaño de empresa en
+ *  el universo, `market_cap`, `volatility_252d`, cualquiera futuro). Se guarda
+ *  tal cual vino (`raw`) y `cfgToSpec` la reescribe sin cambios, para que abrir
+ *  y guardar no la pierda. Solo existe DENTRO de una alternativa: en el primer
+ *  nivel de un screen sigue valiendo el aviso de filtros que el formulario no
+ *  muestra (`unsupportedUniverseFilters` + `mergeSpecPreserving`). */
+export interface OpaqueEntry {
+  opaque: true;
+  key: string;
+  raw: unknown;
+}
+
+export function isOpaqueEntry(entry: unknown): entry is OpaqueEntry {
+  return (
+    typeof entry === 'object' &&
+    entry !== null &&
+    (entry as { opaque?: unknown }).opaque === true &&
+    typeof (entry as { key?: unknown }).key === 'string'
+  );
+}
+
+/** Operator of a comparison (#384/#387): `>`, `≥`, `<`, `≤`. */
+export type ComparisonOp = 'gt' | 'gte' | 'lt' | 'lte';
+
+/** Wire shape of one comparison (`StrategyUniverse.comparisons[]`, #384):
+ *  `left <op> right_field` OR `left <op> right_value` — exactly one right side;
+ *  the unused one is OMITTED, never `null`. `right_value` is in the STORED
+ *  units of `left` (a `pct` field as a fraction: 15 % → 0.15). The backend
+ *  returns it as TEXT ("0.15"), like every Decimal. */
+export interface ComparisonSpec {
+  left: string;
+  op: ComparisonOp;
+  right_field?: string;
+  right_value?: number | string;
+}
+
+/** Right side of a form comparison: another field, or a number in FORM units
+ *  (a `pct` field in percent: 15 means 15 %). `''` = not filled in yet. */
+export type ComparisonRight = { field: string } | { value: number | '' };
+
+/** One comparison condition in the form (#387): a loose rule of a screen or an
+ *  entry of an OR alternative. `id` is UI-only (React key / edit target) and
+ *  never serialized.
+ *
+ *  `readOnly` + `raw`: a comparison whose `left` or `right_field` the local
+ *  catalog (`SCREENER_FILTERS`) does not know (`volatility_252d`,
+ *  `market_cap`, …), or a malformed one. The form can't edit it (unknown
+ *  unit), so `cfgToSpec` writes `raw` back verbatim — opening and saving never
+ *  loses it, at the top level of a screen too (where #386's opaque entries do
+ *  not exist). For these, `left`/`op`/`right` are display-only. */
+export interface ComparisonRule {
+  kind: 'comparison';
+  id: string;
+  left: string;
+  op: ComparisonOp;
+  right: ComparisonRight;
+  readOnly?: true;
+  raw?: ComparisonSpec;
+}
+
+export function isComparisonRule(entry: unknown): entry is ComparisonRule {
+  return (
+    typeof entry === 'object' &&
+    entry !== null &&
+    (entry as { kind?: unknown }).kind === 'comparison'
+  );
+}
+
+/** One entry of an OR alternative: an editable catalog filter, a read-only
+ *  opaque one (#386), or a comparison (#387). */
+export type OptionEntry = FundamentalFilter | OpaqueEntry | ComparisonRule;
+
+/** One alternative inside an OR group (issue #173): a small set of entries
+ *  ANDed together — mirrors one backend `any_of[].options[]` mini-screen. The
+ *  builder UI only creates single-field alternatives, but a multi-field one —
+ *  e.g. reloaded from a spec some other client wrote — round-trips through the
+ *  same shape, entry by entry and in its original key order (#386). */
+export type FilterOption = OptionEntry[];
 
 /** A group of >= 2 alternative filter-sets, OR'd together: a symbol admits the
  *  group when it matches ANY ONE option. Groups AND with everything else in
@@ -252,11 +325,22 @@ export interface FilterGroup {
  *  server-persisted strategies alike — is already a valid `RuleEntry[]` with
  *  zero migration. A `FilterGroup` is distinguished structurally: it has an
  *  `options` array (no `key`), which a `FundamentalFilter` never has. */
-export type RuleEntry = FundamentalFilter | FilterGroup;
+//  A `ComparisonRule` (#387) is distinguished by `kind: 'comparison'`.
+export type RuleEntry = FundamentalFilter | FilterGroup | ComparisonRule;
 
-export function isFilterGroup(entry: RuleEntry): entry is FilterGroup {
+export function isFilterGroup(entry: RuleEntry | OptionEntry): entry is FilterGroup {
   return typeof entry === 'object' && entry !== null && 'options' in entry;
 }
+
+/** A plain catalog filter (`FundamentalFilter`): not an OR group, not a
+ *  comparison, not an opaque entry. Use this — never «not a group» — wherever a
+ *  rule's `key` is read (#387). */
+export function isCatalogFilter(entry: RuleEntry | OptionEntry): entry is FundamentalFilter {
+  return !isFilterGroup(entry) && !isComparisonRule(entry) && !isOpaqueEntry(entry);
+}
+
+/** The three rule lists of the form (#388: where a backend 422 is shown). */
+export type RuleSectionKey = 'additionalRules' | 'selectionFilters' | 'holdFilters';
 
 /** Wire shape of one `any_of` group (mirrors the backend's `OrGroup`: >= 2
  *  mini-screens, enforced by the backend — the builder enforces it too by
@@ -379,6 +463,21 @@ export interface UniverseSpec {
    *  and `cfgToSpec` never emits one either) so a spec without groups keeps
    *  its legacy content_hash. */
   any_of?: OrGroupSpec[];
+  /** Comparisons (#384/#387), ANDed with everything else in the screen; also
+   *  valid inside an `any_of` option. Omitted when there are none (never `[]`)
+   *  so a spec without comparisons keeps its content_hash. Max 20 per screen,
+   *  no exact duplicates. */
+  comparisons?: ComparisonSpec[];
+}
+
+/** `GET /strategies/comparison-fields` (#384): which fields can be compared
+ *  with each other. `groups[].label` comes in Spanish — the builder UI is in
+ *  English and must not rely on it. `number_only` fields only go against a
+ *  number. */
+export interface ComparisonFieldsCatalog {
+  operators: { key: ComparisonOp; symbol: string }[];
+  groups: { key: string; label: string; fields: string[] }[];
+  number_only: string[];
 }
 
 /** A stock chosen for the Exclusion list (kept with ticker/name for display). */

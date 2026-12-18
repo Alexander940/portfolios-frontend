@@ -1,0 +1,145 @@
+{
+  "_comment": "Grabado con cfgToSpec en 1a964e5 (portfolios-backend#387, C3). No regenerar.",
+  "configs": {
+    "A": {},
+    "B": {
+      "companySizes": [
+        "large",
+        "mid"
+      ],
+      "additionalRules": [
+        {
+          "key": "rating",
+          "type": "range",
+          "min": 1,
+          "max": ""
+        },
+        {
+          "key": "revenue_growth_3m",
+          "type": "range",
+          "min": 7,
+          "max": 29
+        },
+        {
+          "key": "sector",
+          "type": "multiselect",
+          "values": [
+            "Technology",
+            "Energy"
+          ]
+        },
+        {
+          "id": "g1",
+          "options": [
+            [
+              {
+                "key": "pe_ratio",
+                "type": "range",
+                "min": "",
+                "max": 20
+              }
+            ],
+            [
+              {
+                "key": "return_3m",
+                "type": "range",
+                "min": 15,
+                "max": ""
+              },
+              {
+                "key": "new_high",
+                "type": "boolean",
+                "value": true
+              }
+            ]
+          ]
+        }
+      ],
+      "selectionFilters": [
+        {
+          "key": "gross_margin",
+          "type": "range",
+          "min": 29,
+          "max": ""
+        },
+        {
+          "id": "g2",
+          "options": [
+            [
+              {
+                "key": "operating_margin",
+                "type": "range",
+                "min": 7,
+                "max": ""
+              }
+            ],
+            [
+              {
+                "key": "sharpe_12m",
+                "type": "range",
+                "min": 1.5,
+                "max": ""
+              }
+            ]
+          ]
+        }
+      ],
+      "holdFilters": [
+        {
+          "key": "rating",
+          "type": "range",
+          "min": 0,
+          "max": ""
+        },
+        {
+          "key": "country",
+          "type": "multiselect",
+          "values": [
+            "US"
+          ]
+        }
+      ]
+    },
+    "C": {
+      "universeSource": "basket",
+      "basketId": "3f6c1a2e-9b7d-4c1e-8a5f-2d4b6e8c0a11",
+      "weight": "basket_weight",
+      "additionalRules": [
+        {
+          "key": "close",
+          "type": "range",
+          "min": 5,
+          "max": ""
+        }
+      ],
+      "holdFilters": [
+        {
+          "id": "g3",
+          "options": [
+            [
+              {
+                "key": "rating",
+                "type": "range",
+                "min": 2,
+                "max": ""
+              }
+            ],
+            [
+              {
+                "key": "trend_strength",
+                "type": "range",
+                "min": 50,
+                "max": ""
+              }
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "specs": {
+    "A": "{\"general\":{\"instrument_type\":\"stocks\",\"currency\":\"USD\",\"benchmark\":\"SPY\",\"performance_metric\":\"total_return\"},\"universe\":{\"country\":[\"US\"]},\"entry_exit\":{\"mode\":\"trade_state\",\"min_er\":0.3,\"max_sm_atr_mult\":10,\"atr_spike_mult\":2,\"trail_atr_mult\":3,\"emergency_atr_mult\":4,\"exit_rating_long\":-1,\"exit_rating_short\":1,\"use_trail_stop\":true},\"selection\":{\"sort_by\":\"rating\",\"sort_order\":\"desc\",\"top_n\":25,\"per_sector\":null},\"weighting\":{\"method\":\"equal\"},\"rebalance\":{\"cadence\":\"monthly\",\"min_trade_pct\":0.005},\"costs\":{\"commission_bps\":5,\"slippage_bps\":8},\"validation\":{\"start\":\"2019-01-01\",\"end\":\"2024-01-01\",\"oos_split\":0.2,\"min_n_trades\":30}}",
+    "B": "{\"general\":{\"instrument_type\":\"stocks\",\"currency\":\"USD\",\"benchmark\":\"SPY\",\"performance_metric\":\"total_return\"},\"universe\":{\"country\":[\"US\"],\"market_cap_category\":[\"large\",\"mid\"],\"rating\":{\"min\":1},\"revenue_growth_3m\":{\"min\":0.07,\"max\":0.29},\"sector\":[\"Technology\",\"Energy\"],\"any_of\":[{\"options\":[{\"pe_ratio\":{\"max\":20}},{\"return_3m\":{\"min\":15},\"new_high\":true}]}]},\"entry_exit\":{\"mode\":\"trade_state\",\"min_er\":0.3,\"max_sm_atr_mult\":10,\"atr_spike_mult\":2,\"trail_atr_mult\":3,\"emergency_atr_mult\":4,\"exit_rating_long\":-1,\"exit_rating_short\":1,\"use_trail_stop\":true},\"selection\":{\"sort_by\":\"rating\",\"sort_order\":\"desc\",\"top_n\":25,\"per_sector\":null},\"weighting\":{\"method\":\"equal\"},\"selection_filters\":{\"gross_margin\":{\"min\":0.29},\"any_of\":[{\"options\":[{\"operating_margin\":{\"min\":0.07}},{\"sharpe_12m\":{\"min\":1.5}}]}]},\"hold_filters\":{\"rating\":{\"min\":0},\"country\":[\"US\"]},\"rebalance\":{\"cadence\":\"monthly\",\"min_trade_pct\":0.005},\"costs\":{\"commission_bps\":5,\"slippage_bps\":8},\"validation\":{\"start\":\"2019-01-01\",\"end\":\"2024-01-01\",\"oos_split\":0.2,\"min_n_trades\":30}}",
+    "C": "{\"general\":{\"instrument_type\":\"stocks\",\"currency\":\"USD\",\"benchmark\":\"SPY\",\"performance_metric\":\"total_return\"},\"universe\":{\"basket_id\":\"3f6c1a2e-9b7d-4c1e-8a5f-2d4b6e8c0a11\",\"close\":{\"min\":5}},\"entry_exit\":{\"mode\":\"trade_state\",\"min_er\":0.3,\"max_sm_atr_mult\":10,\"atr_spike_mult\":2,\"trail_atr_mult\":3,\"emergency_atr_mult\":4,\"exit_rating_long\":-1,\"exit_rating_short\":1,\"use_trail_stop\":true},\"selection\":{\"sort_by\":\"rating\",\"sort_order\":\"desc\",\"top_n\":25,\"per_sector\":null},\"weighting\":{\"method\":\"basket_weight\"},\"hold_filters\":{\"any_of\":[{\"options\":[{\"rating\":{\"min\":2}},{\"trend_strength\":{\"min\":50}}]}]},\"rebalance\":{\"cadence\":\"monthly\",\"min_trade_pct\":0.005},\"costs\":{\"commission_bps\":5,\"slippage_bps\":8},\"validation\":{\"start\":\"2019-01-01\",\"end\":\"2024-01-01\",\"oos_split\":0.2,\"min_n_trades\":30}}"
+  }
+}

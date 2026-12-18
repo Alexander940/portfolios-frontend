@@ -2,12 +2,20 @@
 // and adaptation of the backend backtest result into the results-view shape.
 import { NEWS_LEVELS, NEWS_TAGS } from '@/lib/newsTaxonomy';
 import {
+  isCatalogFilter,
+  isComparisonRule,
   isFilterGroup,
+  isOpaqueEntry,
   type BacktestResultOut,
   type BuilderConfig,
   type Cadence,
+  type ComparisonFieldsCatalog,
+  type ComparisonOp,
+  type ComparisonRule,
+  type ComparisonSpec,
   type DateRange,
   type FilterGroup,
+  type FilterOption,
   type FilterValueType,
   type FundamentalFilter,
   type Layer1Method,
@@ -304,6 +312,196 @@ export function newGroupId(): string {
   return `grp_${Date.now().toString(36)}_${groupIdSeq}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+// ---- comparisons (#384/#387): `left <op> right_field | right_value` ----
+
+/** Backend cap on comparisons per screen (`MAX_COMPARISONS` in
+ *  app/schemas/strategy.py). */
+export const MAX_COMPARISONS = 20;
+
+/** The four operators, in display order, with their symbol. The backend
+ *  catalog (`GET /strategies/comparison-fields`) carries the same list; this
+ *  copy lets a chip render while it loads or when it is unavailable. */
+export const COMPARISON_OPERATORS: readonly { key: ComparisonOp; symbol: string }[] = [
+  { key: 'gt', symbol: '>' },
+  { key: 'gte', symbol: '≥' },
+  { key: 'lt', symbol: '<' },
+  { key: 'lte', symbol: '≤' },
+];
+const COMPARISON_OP_SYMBOL = new Map(COMPARISON_OPERATORS.map((o) => [o.key, o.symbol]));
+const isComparisonOp = (v: unknown): v is ComparisonOp =>
+  typeof v === 'string' && COMPARISON_OP_SYMBOL.has(v as ComparisonOp);
+const COMPARISON_WIRE_KEYS: ReadonlySet<string> = new Set(['left', 'op', 'right_field', 'right_value']);
+
+/** The local catalog entry of a field the form can put in a comparison (a
+ *  numeric range filter), or `undefined`. Its `kind` decides the scale of the
+ *  number: `pct` is entered in percent and stored as a fraction. */
+export function comparisonFieldDef(key: string): ScreenerFilterDef | undefined {
+  const def = FIELD_BY_KEY.get(key as ScreenerFieldKey);
+  return def && (def.type ?? 'range') === 'range' ? def : undefined;
+}
+
+let comparisonIdSeq = 0;
+/** UI-only id of a comparison (React key / edit target); never serialized. */
+export function newComparisonId(): string {
+  comparisonIdSeq += 1;
+  return `cmp_${Date.now().toString(36)}_${comparisonIdSeq}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** One form comparison → its wire shape, or `null` when it is incomplete or
+ *  invalid (no left field, a left field the local catalog doesn't know, no
+ *  right side, a field against itself, a non-finite number) — the same «just
+ *  don't emit it» posture as an empty filter; `ruleListError` flags it. A
+ *  read-only comparison is written back verbatim (`raw`). The number goes from
+ *  FORM units to STORED units: `pct` ÷100, rounded to 15 significant digits so
+ *  1.1 % is 0.011, not 0.011000000000000001; every other kind as entered. */
+export function comparisonToSpec(rule: ComparisonRule): ComparisonSpec | null {
+  if (rule.readOnly && rule.raw) return rule.raw;
+  const def = comparisonFieldDef(rule.left);
+  if (!def || !isComparisonOp(rule.op)) return null;
+  if ('field' in rule.right) {
+    const right = rule.right.field;
+    if (!right || right === rule.left || !comparisonFieldDef(right)) return null;
+    return { left: rule.left, op: rule.op, right_field: right };
+  }
+  const v = rule.right.value;
+  if (v === '' || v == null || !Number.isFinite(Number(v))) return null;
+  const stored = def.kind === 'pct' ? Number((Number(v) / 100).toPrecision(15)) : Number(v);
+  return { left: rule.left, op: rule.op, right_value: stored };
+}
+
+/** Exact-duplicate key of a wire comparison, as the backend's
+ *  `Comparison.identity()`: "0.15" and 0.15 are the same number. */
+function comparisonIdentity(c: ComparisonSpec): string {
+  const v = c.right_value != null && c.right_value !== '' ? Number(c.right_value) : null;
+  return JSON.stringify([c.left, c.op, c.right_field ?? null, v]);
+}
+
+/** A screen's (or an alternative's) comparison list in wire shape, in order,
+ *  without the incomplete ones and without exact duplicates (first wins —
+ *  the backend would 422 on a duplicate). */
+function comparisonsToSpec(rules: ComparisonRule[]): ComparisonSpec[] {
+  const seen = new Set<string>();
+  const out: ComparisonSpec[] = [];
+  for (const r of rules) {
+    const wire = comparisonToSpec(r);
+    if (!wire) continue;
+    const id = comparisonIdentity(wire);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(wire);
+  }
+  return out;
+}
+
+/** One wire comparison (from a spec) → a form comparison. Editable when it is
+ *  well formed and both fields are in the local catalog — the number then goes
+ *  from STORED units to FORM units (`pct` ×100, 15 significant digits, so
+ *  "0.07" loads as 7). Otherwise read-only, carrying `raw` so `cfgToSpec`
+ *  writes it back untouched. */
+export function specToComparison(raw: unknown): ComparisonRule {
+  const c = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const left = typeof c.left === 'string' ? c.left : '';
+  const op: ComparisonOp = isComparisonOp(c.op) ? c.op : 'gt';
+  const hasField = typeof c.right_field === 'string' && c.right_field !== '';
+  const hasValue = c.right_value != null && c.right_value !== '';
+  const num = hasValue && typeof c.right_value !== 'boolean' ? Number(c.right_value) : Number.NaN;
+  const def = comparisonFieldDef(left);
+  const editable =
+    !!def &&
+    isComparisonOp(c.op) &&
+    hasField !== hasValue &&
+    (hasField ? !!comparisonFieldDef(c.right_field as string) && c.right_field !== left : Number.isFinite(num)) &&
+    Object.entries(c).every(([k, v]) => COMPARISON_WIRE_KEYS.has(k) || v == null);
+  const id = newComparisonId();
+  if (editable && def) {
+    const right = hasField
+      ? { field: c.right_field as string }
+      : { value: def.kind === 'pct' ? Number((num * 100).toPrecision(15)) : num };
+    return { kind: 'comparison', id, left, op, right };
+  }
+  return {
+    kind: 'comparison',
+    id,
+    left,
+    op,
+    right: hasField ? { field: c.right_field as string } : { value: Number.isFinite(num) ? num : '' },
+    readOnly: true,
+    raw: raw as ComparisonSpec,
+  };
+}
+
+/** Group key of `field` in the backend catalog: a `groups[].key`,
+ *  `'number_only'`, or `undefined` when the catalog doesn't list it. */
+export function comparisonGroupOf(catalog: ComparisonFieldsCatalog, field: string): string | undefined {
+  if (catalog.number_only.includes(field)) return 'number_only';
+  return catalog.groups.find((g) => g.fields.includes(field))?.key;
+}
+
+/** Fields `left` can be compared WITH (its unit group, minus itself), limited
+ *  to the ones the form can edit (the local catalog). `[]` for a
+ *  `number_only` or unlisted field: it only goes against a number. */
+export function comparableFields(catalog: ComparisonFieldsCatalog, left: string): string[] {
+  const group = catalog.groups.find((g) => g.fields.includes(left));
+  if (!group || catalog.number_only.includes(left)) return [];
+  return group.fields.filter((f) => f !== left && !!comparisonFieldDef(f));
+}
+
+/** Local catalog fields the backend accepts as a comparison's left side, in
+ *  `SCREENER_FILTERS` order (the add-picker of #388). */
+export function comparisonLeftFields(catalog: ComparisonFieldsCatalog): ScreenerFilterDef[] {
+  const listed = new Set([...catalog.number_only, ...catalog.groups.flatMap((g) => g.fields)]);
+  return SCREENER_FILTERS.filter((d) => listed.has(d.key) && !!comparisonFieldDef(d.key));
+}
+
+/** Why a comparison can't be saved, or `undefined`. Without `catalog` only the
+ *  shape is checked; with it, also the units (same group, `number_only`
+ *  against a number only). */
+function comparisonProblem(c: ComparisonRule, catalog?: ComparisonFieldsCatalog | null): string | undefined {
+  if (!c.left) return 'A comparison needs a field.';
+  if (!comparisonFieldDef(c.left)) return `Unknown comparison field: ${c.left}.`;
+  if ('field' in c.right) {
+    if (!c.right.field) return `Comparison on ${fieldLabel(c.left)} needs a field to compare with.`;
+    if (c.right.field === c.left) return `${fieldLabel(c.left)} can't be compared with itself.`;
+    if (!comparisonFieldDef(c.right.field)) return `Unknown comparison field: ${c.right.field}.`;
+    if (catalog) {
+      const gl = comparisonGroupOf(catalog, c.left);
+      const gr = comparisonGroupOf(catalog, c.right.field);
+      if (gl === 'number_only' || gl === undefined) {
+        return `${fieldLabel(c.left)} can only be compared with a number.`;
+      }
+      if (gr !== gl) {
+        return `${fieldLabel(c.left)} and ${fieldLabel(c.right.field)} are in different units.`;
+      }
+    }
+    return undefined;
+  }
+  const v = c.right.value;
+  if (v === '' || v == null || !Number.isFinite(Number(v))) {
+    return `Comparison on ${fieldLabel(c.left)} needs a number.`;
+  }
+  return undefined;
+}
+
+const fieldLabel = (key: string): string => FIELD_BY_KEY.get(key as ScreenerFieldKey)?.label ?? key;
+
+/** Chip text of a comparison: "Gross margin ≥ 15 %", "Return 3M > Return 6M".
+ *  A read-only one shows its fields' labels when known (else the raw key) and
+ *  its stored number as it came. */
+export function formatComparison(c: ComparisonRule): string {
+  const sym = COMPARISON_OP_SYMBOL.get(c.op) ?? c.op;
+  const left = fieldLabel(c.left);
+  if ('field' in c.right) return `${left} ${sym} ${fieldLabel(c.right.field)}`;
+  if (c.readOnly) {
+    const raw = c.raw?.right_value;
+    return `${left} ${sym} ${raw != null ? String(raw) : String(c.right.value)}`;
+  }
+  const def = comparisonFieldDef(c.left);
+  const v = c.right.value;
+  if (v === '') return `${left} ${sym} …`;
+  if (def?.kind === 'usd') return `${left} ${sym} ${formatUsd(Number(v))}`;
+  return `${left} ${sym} ${v}${def?.unit ? ` ${def.unit}` : ''}`;
+}
+
 // Options for the General-parameters "Performance" select (the metric the
 // strategy is compared to the benchmark on).
 export const PERFORMANCE_METRICS: { k: PerformanceMetric; label: string }[] = [
@@ -485,7 +683,7 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
   for (const [key, v] of legacyKnobs) {
     if (
       typeof v === 'number' &&
-      !additionalRules.some((f) => !isFilterGroup(f) && f.key === key)
+      !additionalRules.some((f) => isCatalogFilter(f) && f.key === key)
     ) {
       additionalRules = [...additionalRules, { key, type: 'range', min: v, max: '' }];
     }
@@ -496,7 +694,7 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
   if (
     typeof saved.sector === 'string' &&
     saved.sector !== '' &&
-    !additionalRules.some((f) => !isFilterGroup(f) && f.key === 'sector')
+    !additionalRules.some((f) => isCatalogFilter(f) && f.key === 'sector')
   ) {
     additionalRules = [
       ...additionalRules,
@@ -618,6 +816,38 @@ function addFilters(
   }
 }
 
+/** Write one OR alternative onto its mini-screen (#386): catalog filters go
+ *  through `filterToEntry` exactly like `addFilters` (same first-wins rule for
+ *  a repeated key), and an opaque entry is written back verbatim — it is a
+ *  condition the form cannot edit here, so its value must survive a save
+ *  untouched. Entries are written in the alternative's own order, which
+ *  `screenToOption` takes from the original spec. */
+//  Comparisons (#387) go into the option's own `comparisons` list, created at
+//  the position of the first one — so an alternative read from a spec keeps
+//  its key order — de-duplicated and without the incomplete ones
+//  (`comparisonToSpec`).
+function addOptionEntries(target: UniverseSpec, option: FilterOption, section: FilterSection): void {
+  const t = target as Record<string, unknown>;
+  const comparisons = option.filter(isComparisonRule);
+  for (const e of option) {
+    if (isComparisonRule(e)) {
+      if (!('comparisons' in t)) {
+        const list = comparisonsToSpec(comparisons);
+        if (list.length) t.comparisons = list;
+      }
+      continue;
+    }
+    if (isOpaqueEntry(e)) {
+      if (!(e.key in t)) t[e.key] = e.raw;
+      continue;
+    }
+    const entry = filterToEntry(e, section);
+    if (!entry) continue;
+    const [key, value] = entry;
+    if (!(key in t)) t[key] = value;
+  }
+}
+
 /** Top-level (ungrouped) rule keys that appear more than once in `rules` —
  *  each duplicate would silently overwrite the first inside the screen object
  *  `addFilters` builds (they all write into the SAME field of the SAME
@@ -632,7 +862,7 @@ export function findDuplicateRuleKeys(rules: RuleEntry[]): ScreenerFieldKey[] {
   const seen = new Set<ScreenerFieldKey>();
   const dupes = new Set<ScreenerFieldKey>();
   for (const r of rules) {
-    if (isFilterGroup(r)) continue;
+    if (!isCatalogFilter(r)) continue;
     if (seen.has(r.key)) dupes.add(r.key);
     seen.add(r.key);
   }
@@ -656,7 +886,19 @@ export function findDuplicateRuleKeys(rules: RuleEntry[]): ScreenerFieldKey[] {
  *  use, so PIT-safety is structural too. That leaves the minimum-2-options
  *  rule (normally unreachable anyway — see `FundamentalFilterGroup`'s
  *  group/ungroup logic) and the dup-key fix. */
-export function ruleListError(rules: RuleEntry[]): string | undefined {
+//  Comparisons (#387): incomplete ones, a field against itself, exact
+//  duplicates (same left, operator and right side in STORED units — per screen
+//  and per alternative), more than `MAX_COMPARISONS` per screen and — when the
+//  backend `catalog` is given — two fields of different units or a
+//  `number_only` field against a field. Two comparisons on the same left field
+//  are legal, and so are a range filter and a comparison on the same field.
+//  Read-only comparisons came from the backend as they are and are never
+//  flagged (they don't count towards duplicates either, but do towards the
+//  limit).
+export function ruleListError(
+  rules: RuleEntry[],
+  catalog?: ComparisonFieldsCatalog | null,
+): string | undefined {
   const dupes = findDuplicateRuleKeys(rules);
   const badGroup = rules.some((r) => isFilterGroup(r) && r.options.length < 2);
   const msgs: string[] = [];
@@ -664,6 +906,29 @@ export function ruleListError(rules: RuleEntry[]): string | undefined {
     msgs.push(`Duplicate filter${dupes.length > 1 ? 's' : ''}: ${dupes.join(', ')}.`);
   }
   if (badGroup) msgs.push('An OR group needs at least 2 alternatives.');
+  const lists: ComparisonRule[][] = [
+    rules.filter(isComparisonRule),
+    ...rules.filter(isFilterGroup).flatMap((g) => g.options.map((o) => o.filter(isComparisonRule))),
+  ];
+  const problems = new Set<string>();
+  for (const list of lists) {
+    if (list.length > MAX_COMPARISONS) {
+      problems.add(`At most ${MAX_COMPARISONS} comparisons per screen.`);
+    }
+    const seen = new Set<string>();
+    for (const c of list) {
+      if (c.readOnly) continue;
+      const why = comparisonProblem(c, catalog);
+      if (why) {
+        problems.add(why);
+        continue;
+      }
+      const id = comparisonIdentity(comparisonToSpec(c) as ComparisonSpec);
+      if (seen.has(id)) problems.add(`Duplicate comparison: ${formatComparison(c)}.`);
+      seen.add(id);
+    }
+  }
+  msgs.push(...problems);
   return msgs.length ? msgs.join(' ') : undefined;
 }
 
@@ -679,7 +944,7 @@ function buildOrGroup(group: FilterGroup, section: FilterSection): OrGroupSpec |
   const options = group.options
     .map((opt) => {
       const screen: UniverseSpec = {};
-      addFilters(screen, opt, section);
+      addOptionEntries(screen, opt, section);
       return screen;
     })
     .filter((screen) => Object.keys(screen).length > 0);
@@ -691,14 +956,18 @@ function buildOrGroup(group: FilterGroup, section: FilterSection): OrGroupSpec |
  *  `buildOrGroup`, so a rule list without groups never gains the key (keeps
  *  the backend content_hash of a spec without `any_of` byte-identical — the
  *  same omit-when-empty idiom as every other optional clause in this file). */
+//  The loose comparisons (#387) go last, as `comparisons` — after `any_of`, the
+//  backend model's own field order — and only when at least one is complete.
 function addRuleEntries(target: UniverseSpec, rules: RuleEntry[], section: FilterSection): void {
-  const loose = rules.filter((r): r is FundamentalFilter => !isFilterGroup(r));
+  const loose = rules.filter(isCatalogFilter);
   addFilters(target, loose, section);
   const anyOf = rules
     .filter(isFilterGroup)
     .map((g) => buildOrGroup(g, section))
     .filter((g): g is OrGroupSpec => g !== null);
   if (anyOf.length > 0) target.any_of = anyOf;
+  const comparisons = comparisonsToSpec(rules.filter(isComparisonRule));
+  if (comparisons.length > 0) target.comparisons = comparisons;
 }
 
 /** Build the PIT-safe UniverseSpec from the form config. Exported so the Layer-2
@@ -774,13 +1043,33 @@ export function holdFilterDiffKeys(cfg: BuilderConfig): Set<ScreenerFieldKey> {
   const universe = buildUniverse(cfg) as Record<string, unknown>;
   const out = new Set<ScreenerFieldKey>();
   for (const r of cfg.holdFilters) {
-    if (isFilterGroup(r)) continue;
+    if (!isCatalogFilter(r)) continue;
     const entry = filterToEntry(r, 'hold');
     if (!entry) continue;
     const [key, value] = entry;
     const uv = universe[key];
     if (uv == null) continue;
     if (screenValueKey(uv) !== screenValueKey(value)) out.add(key);
+  }
+  return out;
+}
+
+/** Loose hold-condition COMPARISONS (#387) that differ from the universe, by
+ *  `id` — the comparison counterpart of `holdFilterDiffKeys`. A hold
+ *  comparison is "differing" when the universe compares the SAME left field
+ *  but has no comparison identical to it (same operator and right side, in
+ *  stored units). When the universe has no comparison on that left field
+ *  there is nothing to compare against, as with the filters. */
+export function holdComparisonDiffIds(cfg: BuilderConfig): Set<string> {
+  const universe = (buildUniverse(cfg).comparisons ?? []) as ComparisonSpec[];
+  const lefts = new Set(universe.map((c) => c.left));
+  const ids = new Set(universe.map(comparisonIdentity));
+  const out = new Set<string>();
+  for (const r of cfg.holdFilters) {
+    if (!isComparisonRule(r)) continue;
+    const wire = comparisonToSpec(r);
+    if (!wire || !lefts.has(wire.left)) continue;
+    if (!ids.has(comparisonIdentity(wire))) out.add(r.id);
   }
   return out;
 }
@@ -977,52 +1266,114 @@ function screenToFilters(
   const out: FundamentalFilter[] = [];
   for (const def of SCREENER_FILTERS) {
     if (!sectionAllows(def, section)) continue;
-    const raw = fields[def.key];
-    if (raw == null) continue;
-    const type: FilterValueType = def.type ?? 'range';
-    if (type === 'boolean') {
-      if (typeof raw === 'boolean') out.push({ key: def.key, type, value: raw });
-    } else if (type === 'multiselect') {
-      if (Array.isArray(raw) && raw.length) {
-        out.push({ key: def.key, type, values: raw as string[] });
-      }
-    } else if (type === 'daterange') {
-      const dr = raw as DateRange;
-      if (dr && (dr.min || dr.max)) {
-        out.push({ key: def.key, type, dateMin: dr.min ?? '', dateMax: dr.max ?? '' });
-      }
-    } else {
-      const rf = raw as RangeFilter;
-      const mul = def.kind === 'pct' ? 100 : 1;
-      const min = rf.min != null ? rf.min * mul : '';
-      const max = rf.max != null ? rf.max * mul : '';
-      if (min !== '' || max !== '') out.push({ key: def.key, type, min, max });
+    const f = decodeFilter(def, fields[def.key]);
+    if (f) out.push(f);
+  }
+  return out;
+}
+
+/** Decode one catalog field's screen value back into a form filter, or `null`
+ *  when it carries no constraint the form can show. Shared by the flat screen
+ *  (`screenToFilters`) and one OR alternative (`screenToOption`). */
+function decodeFilter(def: ScreenerFilterDef, raw: unknown): FundamentalFilter | null {
+  if (raw == null) return null;
+  const type: FilterValueType = def.type ?? 'range';
+  if (type === 'boolean') {
+    return typeof raw === 'boolean' ? { key: def.key, type, value: raw } : null;
+  }
+  if (type === 'multiselect') {
+    return Array.isArray(raw) && raw.length ? { key: def.key, type, values: raw as string[] } : null;
+  }
+  if (type === 'daterange') {
+    const dr = raw as DateRange;
+    return dr && (dr.min || dr.max)
+      ? { key: def.key, type, dateMin: dr.min ?? '', dateMax: dr.max ?? '' }
+      : null;
+  }
+  // A bound may come as a number or as a Decimal serialized as text ("15",
+  // "0.02"): both decode to the number. The % ×100 is rounded to 15
+  // significant digits so 0.07 shows as 7, not 7.000000000000001 (÷100 on
+  // save gives back the same value).
+  const rf = raw as Record<string, unknown>;
+  const mul = def.kind === 'pct' ? 100 : 1;
+  const bound = (v: unknown): number | '' => {
+    if (v == null || v === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? Number((n * mul).toPrecision(15)) : '';
+  };
+  const min = bound(rf.min);
+  const max = bound(rf.max);
+  return min !== '' || max !== '' ? { key: def.key, type, min, max } : null;
+}
+
+/** Screener request defaults the backend serializes into every mini-screen
+ *  (`limit` / `offset` / `sort_by` / `sort_order`). Inside an OR alternative
+ *  they are not a condition: never shown, never re-emitted (#386). */
+const OPTION_PAGINATION_DEFAULTS: Readonly<Record<string, unknown>> = {
+  limit: 50,
+  offset: 0,
+  sort_by: 'ticker',
+  sort_order: 'asc',
+};
+
+/** A value that constrains nothing: null, an empty list, or an object whose
+ *  every member is null (e.g. `{min: null, max: null}`). */
+function isNoCondition(raw: unknown): boolean {
+  if (raw == null) return true;
+  if (Array.isArray(raw)) return raw.length === 0;
+  if (typeof raw === 'object') return Object.values(raw as object).every((v) => v == null);
+  return false;
+}
+
+/** Decode one OR alternative (#386) WITHOUT losing anything: every key of the
+ *  mini-screen, in its original order, becomes either an editable catalog
+ *  filter (a field offered in this section) or an opaque read-only entry
+ *  (`{opaque: true, key, raw}`) that `addOptionEntries` writes back verbatim.
+ *  What the backend serializes and is not a condition — keys set to null and
+ *  the pagination defaults — is skipped, so the emitted spec stays as today. */
+function screenToOption(fields: Record<string, unknown>, section: FilterSection): FilterOption {
+  const out: FilterOption = [];
+  for (const [key, raw] of Object.entries(fields ?? {})) {
+    if (isNoCondition(raw)) continue;
+    if (key in OPTION_PAGINATION_DEFAULTS && OPTION_PAGINATION_DEFAULTS[key] === raw) continue;
+    // #387: each comparison of the alternative becomes its own entry, in
+    // order (editable, or read-only with its original). A non-list value is
+    // not a comparison list: it stays opaque, like any unknown key.
+    if (key === 'comparisons' && Array.isArray(raw)) {
+      for (const c of raw) out.push(specToComparison(c));
+      continue;
     }
+    const def = FIELD_BY_KEY.get(key as ScreenerFieldKey);
+    const decoded = def && sectionAllows(def, section) ? decodeFilter(def, raw) : null;
+    out.push(decoded ?? { opaque: true, key, raw });
   }
   return out;
 }
 
 /** Reverse of `addRuleEntries`: rebuild a screen's rule list — loose filters
- *  PLUS its `any_of` groups — back into the form's `RuleEntry[]`. Each
- *  option is decoded with the same `screenToFilters` used for a flat screen
- *  (an option IS one), so a group round-trips through the exact catalog the
- *  form understands. A group is best-effort DROPPED (not partially shown)
- *  when it doesn't survive with >= 2 options that each decode to at least one
- *  recognized filter — e.g. an option written by some other client with a
- *  non-catalog or non-PIT-safe field — mirroring the existing
- *  `unsupportedUniverseFilters` posture for fields this form doesn't expose.
- *  Nothing writes `any_of` outside this builder today, so that path is
- *  defense-in-depth, not the common case. */
+ *  PLUS its `any_of` groups — back into the form's `RuleEntry[]`. Loose
+ *  filters decode through the catalog (`screenToFilters`; what it doesn't
+ *  know stays out and feeds the top-level "live-only filters" notice). Each
+ *  OR alternative decodes through `screenToOption`, which keeps EVERY
+ *  condition — the ones the form can't edit as opaque read-only entries — so
+ *  opening and saving a strategy returns the same `any_of` (#386). A group is
+ *  dropped only when it doesn't have >= 2 alternatives with at least one
+ *  condition each, which the backend never stores. */
 function screenToRuleEntries(fields: Record<string, unknown>, section: FilterSection): RuleEntry[] {
   const loose: RuleEntry[] = screenToFilters(fields, section);
   const anyOf = fields.any_of as { options: Record<string, unknown>[] }[] | undefined;
   const groups: FilterGroup[] = (anyOf ?? [])
     .map((g) => ({
       id: newGroupId(),
-      options: (g.options ?? []).map((opt) => screenToFilters(opt, section)),
+      options: (g.options ?? []).map((opt) => screenToOption(opt, section)),
     }))
     .filter((g) => g.options.length >= 2 && g.options.every((opt) => opt.length > 0));
-  return [...loose, ...groups];
+  // #387: the screen's loose comparisons, in order, after the groups (the
+  // order `addRuleEntries` writes them back in).
+  const comparisons = Array.isArray(fields.comparisons)
+    ? (fields.comparisons as unknown[]).map(specToComparison)
+    : [];
+  return [...loose, ...groups, ...comparisons];
 }
 
 /** Reverse of cfgToSpec: rebuild a BuilderConfig from a backend StrategySpec so
@@ -1305,6 +1656,10 @@ export function sparkFromResult(r: BacktestResultOut, points = 16): number[] {
 //  the group/ungroup UI owns that clause end-to-end, so a form output with no
 //  groups must delete an original `any_of` rather than let it survive the
 //  `...preserved` spread below.
+//  `comparisons` (#387) is form-managed in all three screens: every
+//  comparison — including the ones with a field the form can't edit, carried
+//  read-only with their original — lives in the form, so a deleted one must
+//  stay deleted.
 //  `basket_id` (#296) is form-managed too: switching a basket strategy back to
 //  «Filters» must drop it, and with a basket the form omits `country` — which
 //  is managed, so the original's `country: ['US']` is never resurrected.
@@ -1315,11 +1670,13 @@ const FORM_MANAGED_UNIVERSE_KEYS: ReadonlySet<string> = new Set([
   'market_cap_category',
   'exclude',
   'any_of',
+  'comparisons',
   ...SCREENER_FILTERS.filter((d) => sectionAllows(d, 'universe')).map((d) => d.key),
 ]);
 /** Same idea for the selection-phase screen (its only controls are catalog rows). */
 const FORM_MANAGED_SELECTION_KEYS: ReadonlySet<string> = new Set([
   'any_of',
+  'comparisons',
   ...SCREENER_FILTERS.filter((d) => sectionAllows(d, 'selection')).map((d) => d.key),
 ]);
 
@@ -1327,6 +1684,7 @@ const FORM_MANAGED_SELECTION_KEYS: ReadonlySet<string> = new Set([
  *  hold-only country / company size) + `any_of`. */
 const FORM_MANAGED_HOLD_KEYS: ReadonlySet<string> = new Set([
   'any_of',
+  'comparisons',
   ...SCREENER_FILTERS.filter((d) => sectionAllows(d, 'hold')).map((d) => d.key),
 ]);
 
