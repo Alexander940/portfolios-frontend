@@ -1332,6 +1332,9 @@ td.dim,
 .login-link:hover {
   text-decoration: underline;
 }
+.login-forgot {
+  font-size: 13px;
+}
 .login-foot {
   margin-top: 24px;
   font-size: 14px;

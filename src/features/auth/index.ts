@@ -4,6 +4,9 @@ export {
   RegisterForm,
   RegisterModal,
   ChangePasswordModal,
+  ForgotPasswordModal,
+  FORGOT_PASSWORD_MODAL_ID,
+  ResetPasswordForm,
 } from './components';
 
 // Hooks
@@ -22,6 +25,8 @@ export type {
   RegisterData,
   RegisterApiResponse,
   ChangePasswordData,
+  ResetPasswordData,
+  MessageResponse,
   CurrentUserResponse,
   AuthState,
   AuthStore,
