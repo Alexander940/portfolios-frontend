@@ -27,9 +27,14 @@ const ERROR_MESSAGES: Record<string, string> = {
 };
 
 /**
- * Maps backend error details to user-friendly messages
+ * Maps backend error details to user-friendly messages.
+ * `detail` is not always text: FastAPI's 422 sends a list of errors. Anything
+ * that is not a non-empty string gets the generic message instead of throwing.
  */
-function mapErrorDetail(detail: string): string {
+function mapErrorDetail(detail: unknown): string {
+  if (typeof detail !== 'string' || !detail.trim()) {
+    return ERROR_MESSAGES.UNKNOWN_ERROR;
+  }
   const lowerDetail = detail.toLowerCase();
 
   if (lowerDetail.includes('incorrect email or password')) {

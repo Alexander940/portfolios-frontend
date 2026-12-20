@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
 import { CheckCircle, X } from 'lucide-react';
-import { LoginForm, RegisterModal, useModalStore } from '@/features/auth';
+import {
+  ForgotPasswordModal,
+  LoginForm,
+  RegisterModal,
+  useModalStore,
+} from '@/features/auth';
 import { LoginArt } from './LoginArt';
 
 /**
@@ -10,8 +15,9 @@ import { LoginArt } from './LoginArt';
  * - Left: product panel (LoginArt) — hidden under 980px
  * - Right: brand (only under 980px) + form + footer
  *
- * No links without a destination: password recovery and legal pages do
- * not exist yet, so they are not shown (#34).
+ * No links without a destination: legal pages do not exist yet, so they are
+ * not shown (#34). «Forgot password?» opens ForgotPasswordModal, which sends
+ * the link to /reset-password (portfolios-backend#399).
  */
 export function LoginPage() {
   const { successMessage, clearSuccessMessage } = useModalStore();
@@ -70,6 +76,7 @@ export function LoginPage() {
       </div>
 
       <RegisterModal />
+      <ForgotPasswordModal />
     </div>
   );
 }

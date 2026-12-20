@@ -43,6 +43,17 @@ export interface ChangePasswordData {
   new_password: string;
 }
 
+/**
+ * Password reset data
+ * POST /auth/reset-password - public, expects JSON body. `token` comes from
+ * the emailed link. 200 `MessageResponse`; 400 "Reset link is invalid or has
+ * expired"; 422 (detail is a list) for a password outside the rules.
+ */
+export interface ResetPasswordData {
+  token: string;
+  new_password: string;
+}
+
 // =============================================================================
 // Response Types
 // =============================================================================
@@ -54,6 +65,13 @@ export interface ChangePasswordData {
 export interface LoginApiResponse {
   access_token: string;
   token_type: string;
+}
+
+/**
+ * Plain `{message}` answer (forgot-password, reset-password)
+ */
+export interface MessageResponse {
+  message: string;
 }
 
 /**

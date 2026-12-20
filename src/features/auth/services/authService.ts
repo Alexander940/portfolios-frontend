@@ -6,6 +6,8 @@ import type {
   RegisterApiResponse,
   CurrentUserResponse,
   ChangePasswordData,
+  MessageResponse,
+  ResetPasswordData,
 } from '../types';
 
 /**
@@ -19,6 +21,10 @@ import type {
  * - POST /auth/login - Login (form-urlencoded, OAuth2 flow)
  * - GET /auth/me - Get current user (requires auth)
  * - POST /auth/change-password - Change own password (requires auth, JSON)
+ * - POST /auth/forgot-password - Request a reset link by email (public, JSON)
+ * - POST /auth/reset-password - Set a new password with the link's token (public, JSON)
+ *
+ * The two reset calls never touch the session store.
  */
 
 export const authService = {
@@ -100,6 +106,42 @@ export const authService = {
   async changePassword(data: ChangePasswordData): Promise<LoginApiResponse> {
     const response = await apiClient.post<LoginApiResponse>(
       '/auth/change-password',
+      data
+    );
+
+    return response.data;
+  },
+
+  /**
+   * Ask for a password reset link
+   *
+   * POST /auth/forgot-password
+   * Content-Type: application/json
+   *
+   * Always 200 with the same message, whether or not the account exists;
+   * 422 only for a malformed address.
+   */
+  async forgotPassword(email: string): Promise<MessageResponse> {
+    const response = await apiClient.post<MessageResponse>(
+      '/auth/forgot-password',
+      { email }
+    );
+
+    return response.data;
+  },
+
+  /**
+   * Set a new password with the token from the reset link
+   *
+   * POST /auth/reset-password
+   * Content-Type: application/json
+   *
+   * 200 → the password changed and every session was closed (no token is
+   * returned: the user signs in again); 400 → the link is invalid or expired.
+   */
+  async resetPassword(data: ResetPasswordData): Promise<MessageResponse> {
+    const response = await apiClient.post<MessageResponse>(
+      '/auth/reset-password',
       data
     );
 

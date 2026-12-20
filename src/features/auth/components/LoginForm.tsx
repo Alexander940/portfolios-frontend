@@ -6,6 +6,7 @@ import { AlertCircle, Clock, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { isAccountNotActivatedError } from '@/lib/apiErrors';
 import { useAuth } from '../hooks';
 import { useModalStore } from '../stores/modalStore';
+import { FORGOT_PASSWORD_MODAL_ID } from './ForgotPasswordModal';
 
 /**
  * Login only checks presence. The password policy (length, etc.) lives in
@@ -103,6 +104,13 @@ export function LoginForm() {
         <div className="login-field">
           <div className="login-field-head">
             <label htmlFor="login-password">Password</label>
+            <button
+              type="button"
+              className="login-link login-forgot"
+              onClick={() => openModal(FORGOT_PASSWORD_MODAL_ID)}
+            >
+              Forgot password?
+            </button>
           </div>
           <div className="login-pass">
             <input

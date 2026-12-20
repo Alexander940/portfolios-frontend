@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { LoginPage } from '@/pages';
+import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
 import { DashboardLayout } from '@/layouts';
 import { ProtectedRoute } from './ProtectedRoute';
 import { PublicRoute } from './PublicRoute';
@@ -72,6 +73,8 @@ function withSuspense(Component: React.LazyExoticComponent<React.ComponentType>)
  *
  * Route structure:
  * - /login - Public login page
+ * - /reset-password - Public, outside PublicRoute: the emailed reset link
+ *   (`#token=…`) has to open even with a session saved in the browser
  * - /dashboard - Protected dashboard with nested routes
  *   - /dashboard (index) - Overview page
  *   - /dashboard/alerts - Alerts management
@@ -96,6 +99,10 @@ export const router = createBrowserRouter([
         <LoginPage />
       </PublicRoute>
     ),
+  },
+  {
+    path: '/reset-password',
+    element: <ResetPasswordPage />,
   },
   {
     path: '/dashboard',

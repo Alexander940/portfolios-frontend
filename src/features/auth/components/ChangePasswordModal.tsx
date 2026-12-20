@@ -5,24 +5,23 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { AlertCircle, Lock } from 'lucide-react';
 import { Button, Input, Modal, toast } from '@/components/ui';
-import { isApiError } from '@/lib/apiErrors';
 import { useAuthStore } from '../stores/authStore';
 import { useModalStore } from '../stores/modalStore';
+import {
+  confirmPasswordField,
+  formErrorMessage,
+  newPasswordField,
+} from '../lib/passwordRules';
 
 const CHANGE_PASSWORD_MODAL_ID = 'change-password';
 
-/** bcrypt only looks at the first 72 bytes; the API rejects longer ones. */
-const MAX_PASSWORD_BYTES = 72;
-
 const GENERIC_ERROR = "Couldn't update the password. Please try again.";
-
-const utf8Length = (value: string) => new TextEncoder().encode(value).length;
 
 /**
  * Client-side checks mirror `PasswordChange` in the API (current: 1–128
  * chars; new: 8 chars minimum, 72 UTF-8 bytes maximum). The byte limit has to
- * be checked here: the API's 422 carries `detail` as a list, which the shared
- * error mapper cannot turn into a message.
+ * be checked here: the API's 422 carries `detail` as a list, which only gets
+ * the generic message.
  */
 const changePasswordSchema = z
   .object({
@@ -30,14 +29,8 @@ const changePasswordSchema = z
       .string()
       .min(1, 'Current password is required')
       .max(128, 'Current password cannot exceed 128 characters'),
-    new_password: z
-      .string()
-      .min(1, 'New password is required')
-      .min(8, 'New password must be at least 8 characters')
-      .refine((v) => utf8Length(v) <= MAX_PASSWORD_BYTES, {
-        message: `New password cannot exceed ${MAX_PASSWORD_BYTES} bytes`,
-      }),
-    confirm_password: z.string().min(1, 'Confirm the new password'),
+    new_password: newPasswordField,
+    confirm_password: confirmPasswordField,
   })
   .superRefine((data, ctx) => {
     if (data.confirm_password !== data.new_password) {
@@ -88,15 +81,9 @@ function ChangePasswordForm({ onSuccess }: ChangePasswordFormProps) {
       });
       onSuccess();
     } catch (error) {
-      // Only an ApiError carries a message meant for the user; anything else
-      // (e.g. the mapper failing on a list `detail`) gets the generic text.
-      const message =
-        isApiError(error) &&
-        typeof error.message === 'string' &&
-        error.message.trim()
-          ? error.message
-          : GENERIC_ERROR;
-      setApiError(message);
+      // Only an ApiError with a text `detail` carries a message meant for the
+      // user; a list `detail` (422) or anything else gets the generic text.
+      setApiError(formErrorMessage(error, GENERIC_ERROR));
     }
   };
 
