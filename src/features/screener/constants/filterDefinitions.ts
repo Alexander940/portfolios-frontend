@@ -6,6 +6,7 @@ import type {
   Stock,
   TableColumn,
 } from '../types';
+import { formatMoney, isUsd } from '@/lib/format';
 
 // =============================================================================
 // Rating Configuration
@@ -1308,10 +1309,38 @@ export const DEFAULT_TABLE_COLUMNS: TableColumn[] = [
 ];
 
 /**
+ * Columns holding a price (or a per-share figure) in the symbol's QUOTE
+ * currency (`Stock.currency`, #405/#408). For a non-dollar row they are
+ * printed with `formatMoney` ("COP 26.500"); dollar rows keep their historical
+ * number. Market cap, liquidity and FCF (TTM) are in dollars and are NOT here.
+ */
+export const LOCAL_CURRENCY_COLUMNS: ReadonlySet<keyof Stock> = new Set<keyof Stock>([
+  'open',
+  'high',
+  'low',
+  'close',
+  'new_high_low',
+  'bull_cycle_origin_price',
+  'tracking_low',
+  'trend_high',
+  'trend_low',
+  'entry_price',
+  'trail_high',
+  'trail_low',
+  'deal_price',
+  'tema_30',
+  'eps_trailing',
+  'free_cash_flow_per_share',
+]);
+
+/**
  * Get formatted cell value for a stock column
  */
 export function formatCellValue(stock: Stock, column: TableColumn): string {
   const value = stock[column.key];
+  if (LOCAL_CURRENCY_COLUMNS.has(column.key) && !isUsd(stock.currency)) {
+    return formatMoney(value as number | string | null | undefined, stock.currency);
+  }
   if (column.format) {
     return column.format(value);
   }

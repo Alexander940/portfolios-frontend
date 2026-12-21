@@ -293,6 +293,12 @@ export interface Stock {
   country: string;
   exchange: string;
   sector: string;
+  /**
+   * Quote currency (`symbols.currency`, #405). Prices and per-share figures
+   * are in it; `market_cap` and `liquidity_usd_m` are always in dollars.
+   * Absent on an older backend → dollars.
+   */
+  currency?: string | null;
 
   /** Rating del motor ADE (precios ajustados por split). Único rating;
    *  `trend.rating` (precio crudo) fue retirado del screener. */

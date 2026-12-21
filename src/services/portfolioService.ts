@@ -70,6 +70,8 @@ export interface PortfolioFromScreenerCreate {
 export interface PortfolioFromScreenerResponse {
   portfolio: PortfolioResponse;
   positions_count: number;
+  /** Matches that did not become positions (#132); same vocabulary as `skipped`. */
+  excluded?: { ticker: string; reason: RebalanceSkipReason }[];
 }
 
 export async function createPortfolioFromScreener(
@@ -292,6 +294,16 @@ export interface PortfolioPositionDetail {
   deal?: DealInfo | null;
   /** Indicador de noticias (épica #262); absent hasta que el backend lo exponga. */
   news?: NewsIndicatorInfo | null;
+  /**
+   * Quote currency of the symbol (#408). Absent on an older backend → dollars.
+   * `current_price`, `current_value`, `average_cost` and the P&L stay in USD;
+   * `price_local` is the price in `currency` and `fx_rate` the applied rate
+   * (local units per dollar, `current_price = price_local / fx_rate`). Both
+   * `null` for dollar rows.
+   */
+  currency?: string;
+  price_local?: number | string | null;
+  fx_rate?: number | string | null;
 }
 
 export interface PortfolioPositionDetailList {
@@ -477,6 +489,10 @@ export interface RebalanceDiffItem {
   rating: number | null;
   /** Advisory markers on the row — `pending_deal` = the name is an M&A target. */
   flags?: RebalanceDiffFlag[];
+  /** Currency / local price / applied rate (#408); `price` and `amount` stay in USD. */
+  currency?: string;
+  price_local?: string | number | null;
+  fx_rate?: string | number | null;
 }
 
 /** Advisory marker on a diff row (épica #175). */
@@ -490,9 +506,24 @@ export interface RebalanceOrderItem {
   quantity: number;
   price: string;
   total_amount: string;
+  /** Currency / local price / applied rate (#408); `price` and `amount` stay in USD. */
+  currency?: string;
+  price_local?: string | number | null;
+  fx_rate?: string | number | null;
 }
 
-export type RebalanceSkipReason = 'no_price' | 'too_small' | 'pending_deal';
+/**
+ * Why a target name was dropped. The backend may add reasons (#132, #404);
+ * render them through `skipReasonLabel`, which tolerates unknown values.
+ */
+export type RebalanceSkipReason =
+  | 'no_price'
+  | 'too_small'
+  | 'pending_deal'
+  | 'sector_not_in_base'
+  | 'below_floor'
+  | 'zero_weight'
+  | 'unsupported_currency';
 
 /** A target name dropped from the plan, with the reason. */
 export interface RebalanceSkippedItem {

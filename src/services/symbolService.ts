@@ -54,6 +54,12 @@ export interface SymbolSnapshot {
   country: string | null;
   exchange: string | null;
   sector: string | null;
+  /**
+   * Moneda de cotización (#405/#408): `close`, `prev_close` y los precios del
+   * gráfico están en ella; `market_cap` y `liquidity_usd_m`, siempre en
+   * dólares. Ausente en un backend anterior → dólar.
+   */
+  currency?: string | null;
   rating: number | null;
   smart_momentum: DecimalValue | null;
   trend_strength: DecimalValue | null;

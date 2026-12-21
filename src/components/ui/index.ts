@@ -15,3 +15,5 @@ export {
   type NewsLevelBadgeProps,
   type NewsTopNews,
 } from './NewsLevelBadge';
+export { LocalPrice, type LocalPriceProps } from './LocalPrice';
+export { CurrencyBadge } from './CurrencyBadge';

@@ -235,7 +235,8 @@ function renderValue(row: PanelRow, s: SymbolSnapshot): Rendered {
     case 'multiple':
       return plain(fmtMultiple(numeric(s, row.field)));
     case 'money':
-      return plain(fmtPrice(numeric(s, row.field)));
+      // Precios por acción en la moneda del símbolo (#408); `marketCap`, en USD.
+      return plain(fmtPrice(numeric(s, row.field), 2, s.currency));
     case 'marketCap': {
       const cap = fmtCompactUsd(numeric(s, row.field));
       const category = text(s, aux);
