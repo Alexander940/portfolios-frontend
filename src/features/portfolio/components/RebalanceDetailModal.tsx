@@ -3,6 +3,7 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import { Modal, Button } from '@/components/ui';
 import { getErrorMessage } from '@/lib/apiErrors';
 import { fmtDate, fmtMoney, fmtNumber, fmtPct } from '@/lib/format';
+import { skipReasonLabel } from '@/lib/skipReasons';
 import {
   COMPOSITE_SPEC_VERSION,
   getRebalanceDetail,
@@ -10,7 +11,6 @@ import {
   type RebalanceHistoryDetail,
   type RebalanceHistoryItem,
   type RebalancePreStateHolding,
-  type RebalanceSkipReason,
   type RebalanceSpecSleeve,
   type RebalanceSpecUsed,
 } from '@/services/portfolioService';
@@ -45,12 +45,6 @@ const SINGULAR: Record<RebalanceDiffAction, string> = {
   unchanged: 'unchanged',
 };
 
-const SKIP_REASON: Record<RebalanceSkipReason, string> = {
-  no_price: 'no current price data',
-  too_small: 'allocation too small to buy one share',
-  // épica #175 — the name is the target of a pending acquisition.
-  pending_deal: 'pending acquisition (M&A)',
-};
 
 const WEIGHTING_LABELS: Record<string, string> = {
   equal: 'Equal Weight',
@@ -330,7 +324,7 @@ export function RebalanceDetailModal({
             <ul className="text-xs text-amber-800 space-y-0.5">
               {summary.skipped.map((s) => (
                 <li key={s.ticker}>
-                  <strong>{s.ticker}</strong> — {SKIP_REASON[s.reason] ?? s.reason}
+                  <strong>{s.ticker}</strong> — {skipReasonLabel(s.reason)}
                 </li>
               ))}
             </ul>

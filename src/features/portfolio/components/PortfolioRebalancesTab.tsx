@@ -13,6 +13,7 @@ import {
   type RebalanceHistoryItem,
 } from '@/services/portfolioService';
 import { getErrorMessage } from '@/lib/apiErrors';
+import { skipReasonLabel } from '@/lib/skipReasons';
 import { fmtDate, fmtNumber } from '../lib/format';
 import { RebalanceDetailModal } from './RebalanceDetailModal';
 
@@ -211,7 +212,7 @@ export function PortfolioRebalancesTab({
                         <span
                           style={{ color: 'var(--c-warn)', marginLeft: 6 }}
                           title={item.diff_summary.skipped
-                            .map((s) => `${s.ticker} (${s.reason})`)
+                            .map((s) => `${s.ticker} (${skipReasonLabel(s.reason)})`)
                             .join(', ')}
                         >
                           · {item.diff_summary.skipped.length} skipped

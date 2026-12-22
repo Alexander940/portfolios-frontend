@@ -28,14 +28,108 @@ export function fmtMoney(
   n: number | string | null | undefined,
   decimals = 2,
 ): string {
-  if (n === null || n === undefined) return '—';
+  return formatMoney(n, 'USD', decimals);
+}
+
+/* ------------------------------------------------------------------ *
+ * Money by currency (portfolios-backend#408, epic #409)
+ * ------------------------------------------------------------------ */
+
+type MoneyValue = number | string | null | undefined;
+
+/** Finite number or `null` (`''`, non-numeric strings and NaN are `null`). */
+function toFinite(n: MoneyValue): number | null {
+  if (n === null || n === undefined) return null;
+  if (typeof n === 'string' && n.trim() === '') return null;
   const num = typeof n === 'number' ? n : Number(n);
-  if (!Number.isFinite(num)) return '—';
-  const abs = Math.abs(num).toLocaleString(undefined, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
+  return Number.isFinite(num) ? num : null;
+}
+
+/** Upper-cased ISO code; absent/blank → `'USD'` (an older backend sends none). */
+export function normalizeCurrency(currency: string | null | undefined): string {
+  const code = (currency ?? '').trim().toUpperCase();
+  return code === '' ? 'USD' : code;
+}
+
+/** `true` for dollars, and for a missing currency (treated as dollars). */
+export function isUsd(currency: string | null | undefined): boolean {
+  return normalizeCurrency(currency) === 'USD';
+}
+
+/**
+ * Colombian-style number: "." for thousands, "," for decimals
+ * (26500 → "26.500"; 3445.69 with 2 decimals → "3.445,69"). Built by hand
+ * so the output does not depend on the ICU data of the browser / Node.
+ */
+function fmtEsCo(abs: number, decimals: number): string {
+  const [int, frac] = abs.toFixed(decimals).split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return frac ? `${grouped},${frac}` : grouped;
+}
+
+/**
+ * The single money formatter by currency.
+ *
+ * - Dollars (or no currency): EXACTLY the historical text — "$1,234.56" /
+ *   "-$1,234.56" with the browser locale, the same as `$${fmtNumber(x, 2)}`.
+ * - Pesos: no decimals, "." thousands separator and the code: "COP 26.500".
+ * - Any other currency: the code and two decimals: "EUR 12.34".
+ * - Null / undefined / non-numeric: '—' (the dash the tables already use).
+ */
+export function formatMoney(
+  n: MoneyValue,
+  currency?: string | null,
+  decimals = 2,
+): string {
+  const code = normalizeCurrency(currency);
+  // Dollars keep the historical coercion (`Number(n)`, so `''` → 0) to stay
+  // byte-for-byte identical to the old `fmtMoney`.
+  const num =
+    code === 'USD'
+      ? n === null || n === undefined || !Number.isFinite(Number(n))
+        ? null
+        : Number(n)
+      : toFinite(n);
+  if (num === null) return '—';
+  const sign = num < 0 ? '-' : '';
+  const abs = Math.abs(num);
+  if (code === 'USD') {
+    const text = abs.toLocaleString(undefined, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    return `${sign}$${text}`;
+  }
+  if (code === 'COP') return `${sign}COP ${fmtEsCo(abs, 0)}`;
+  const text = abs.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   });
-  return `${num < 0 ? '-' : ''}$${abs}`;
+  return `${sign}${code} ${text}`;
+}
+
+/**
+ * Whether a row should show its local price (#408): a non-dollar currency AND
+ * a usable `price_local`. Otherwise the caller keeps its historical USD text.
+ */
+export function showsLocalPrice(
+  currency: string | null | undefined,
+  priceLocal: MoneyValue,
+): boolean {
+  return !isUsd(currency) && toFinite(priceLocal) !== null;
+}
+
+/**
+ * Applied exchange rate (local units per dollar) for a tooltip:
+ * COP → "TRM 3.445,69"; other currencies → "USD/EUR 0.9200". `null` when
+ * there is no rate (dollar rows, or an older backend).
+ */
+export function formatFxRate(rate: MoneyValue, currency?: string | null): string | null {
+  const num = toFinite(rate);
+  if (num === null) return null;
+  const code = normalizeCurrency(currency);
+  if (code === 'COP') return `TRM ${fmtEsCo(num, 2)}`;
+  return `USD/${code} ${num.toLocaleString('en-US', { maximumFractionDigits: 4 })}`;
 }
 
 /** "1.23%" (or "+1.23%" with `signed`); '—' for null/undefined/NaN. */

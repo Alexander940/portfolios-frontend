@@ -7,7 +7,8 @@ import {
   TrendingUp,
   TrendingDown,
 } from 'lucide-react';
-import { DealBadge, NewsLevelBadge } from '@/components/ui';
+import { CurrencyBadge, DealBadge, NewsLevelBadge } from '@/components/ui';
+import { formatMoney, isUsd } from '@/lib/format';
 import type { DealInfo } from '@/services/portfolioService';
 import { useScreenerStore } from '../stores';
 import {
@@ -397,7 +398,8 @@ function TableCell({
             }}
           >
             {isBull ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
-            {price.toFixed(2)}
+            {/* #408: a level in pesos carries its code; dollars keep the bare number. */}
+            {isUsd(stock.currency) ? price.toFixed(2) : formatMoney(price, stock.currency)}
           </span>
         ) : (
           <span style={{ color: 'var(--c-text-dim)' }}>—</span>
@@ -448,6 +450,8 @@ function TableCell({
           {value}
         </span>
         <DealBadge deal={stockDeal(stock)} />
+        {/* #408: non-dollar symbols are flagged with their quote currency. */}
+        <CurrencyBadge currency={stock.currency} />
       </td>
     );
   }

@@ -148,6 +148,7 @@ export function SymbolModal({
           close={close}
           prevClose={snap?.prev_close}
           isLoading={snapshotStatus === 'loading'}
+          currency={snap?.currency}
         />
       }
     >
@@ -158,6 +159,7 @@ export function SymbolModal({
           prices={bars}
           isLoading={pricesLoading}
           hasError={!pricesLoading && prices.failed}
+          currency={snap?.currency}
         />
         <SymbolKeyTiles
           status={snapshotStatus}

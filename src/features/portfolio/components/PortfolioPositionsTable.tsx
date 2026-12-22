@@ -17,7 +17,8 @@ import type {
   PositionSortField,
   SortOrder,
 } from '@/services/portfolioService';
-import { DealBadge, NewsLevelBadge } from '@/components/ui';
+import { DealBadge, LocalPrice, NewsLevelBadge } from '@/components/ui';
+import { formatMoney, showsLocalPrice } from '@/lib/format';
 import { RatingBadge } from './RatingBadge';
 import { fmtNumber, fmtDate } from '../lib/format';
 
@@ -471,12 +472,24 @@ function PositionRow({
         {pos.weight_pct !== null ? `${fmtNumber(pos.weight_pct, 2)}%` : '—'}
       </td>
       <td style={cellStyle(4)}>{fmtNumber(pos.quantity, 2)}</td>
-      <td style={cellStyle(5)}>${fmtNumber(pos.average_cost, 2)}</td>
+      {/* Cost, value and P&L are always in dollars (#408). */}
+      <td style={cellStyle(5)}>{formatMoney(pos.average_cost, 'USD')}</td>
       <td style={cellStyle(6)}>
-        {pos.current_price !== null ? `$${fmtNumber(pos.current_price, 2)}` : '—'}
+        {/* A non-dollar holding shows its local price, with the applied rate on
+            hover; dollar rows (and an older backend) keep the USD text. */}
+        {showsLocalPrice(pos.currency, pos.price_local) ? (
+          <LocalPrice
+            currency={pos.currency}
+            priceLocal={pos.price_local}
+            fxRate={pos.fx_rate}
+            priceUsd={pos.current_price}
+          />
+        ) : (
+          formatMoney(pos.current_price, 'USD')
+        )}
       </td>
       <td style={{ ...cellStyle(7), fontWeight: 500 }}>
-        {pos.current_value !== null ? `$${fmtNumber(pos.current_value, 2)}` : '—'}
+        {formatMoney(pos.current_value, 'USD')}
       </td>
       <td className={pnlClass} style={{ ...cellStyle(8), fontWeight: 600 }}>
         {pnl !== null && pnl !== undefined ? (
