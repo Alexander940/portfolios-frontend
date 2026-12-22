@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { DealBadge, NewsLevelBadge, RatingBadge, RATING_CONFIG, normalizeNewsLevel } from '@/components/ui';
 import { MARKET_CAP_CATEGORY_OPTIONS } from '@/features/screener/constants/filterDefinitions';
-import { fmtDate } from '@/lib/format';
+import { fmtDate, isUsd } from '@/lib/format';
 import { shortTagDescription } from '@/lib/newsTaxonomy';
 import type { DealInfo, DealPaymentType, DealStatus } from '@/services/portfolioService';
 import type { SymbolSnapshot } from '@/services/symbolService';
@@ -237,6 +237,13 @@ function renderValue(row: PanelRow, s: SymbolSnapshot): Rendered {
     case 'money':
       // Precios por acción en la moneda del símbolo (#408); `marketCap`, en USD.
       return plain(fmtPrice(numeric(s, row.field), 2, s.currency));
+    case 'reportMoney':
+      // Moneda del reporte desconocida fuera del dólar: número sin símbolo.
+      return plain(
+        isUsd(s.currency)
+          ? fmtPrice(numeric(s, row.field))
+          : fmtDecimal(numeric(s, row.field), row.decimals ?? 2),
+      );
     case 'marketCap': {
       const cap = fmtCompactUsd(numeric(s, row.field));
       const category = text(s, aux);

@@ -1279,16 +1279,21 @@ function formatLiquidity(value: unknown): string {
  * the sign. Sub-1K amounts collapse to whole dollars.
  */
 function formatAbsoluteUsd(value: unknown): string {
+  return formatAbsoluteAmount(value, true);
+}
+
+/** `formatAbsoluteUsd` with or without the "$" (reporting currency, #408). */
+function formatAbsoluteAmount(value: unknown, dollar: boolean): string {
   if (value === null || value === undefined) return '—';
   const num = Number(value);
   if (isNaN(num)) return '—';
-  const sign = num < 0 ? '-' : '';
+  const sign = (num < 0 ? '-' : '') + (dollar ? '$' : '');
   const abs = Math.abs(num);
-  if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(2)}K`;
-  return `${sign}$${abs.toFixed(0)}`;
+  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)}T`;
+  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(2)}K`;
+  return `${sign}${abs.toFixed(0)}`;
 }
 
 /**
@@ -1309,10 +1314,12 @@ export const DEFAULT_TABLE_COLUMNS: TableColumn[] = [
 ];
 
 /**
- * Columns holding a price (or a per-share figure) in the symbol's QUOTE
- * currency (`Stock.currency`, #405/#408). For a non-dollar row they are
- * printed with `formatMoney` ("COP 26.500"); dollar rows keep their historical
- * number. Market cap, liquidity and FCF (TTM) are in dollars and are NOT here.
+ * Columns holding a price or price level in the symbol's QUOTE currency
+ * (`Stock.currency`, #405/#408). For a non-dollar row they are printed with
+ * `formatMoney` ("COP 26.500"); dollar rows keep their historical number.
+ * Market cap and liquidity are always in dollars and are NOT here; the
+ * financial-statement figures (EPS, FCF…) are in the issuer's REPORTING
+ * currency — see `REPORTING_CURRENCY_COLUMNS`.
  */
 export const LOCAL_CURRENCY_COLUMNS: ReadonlySet<keyof Stock> = new Set<keyof Stock>([
   'open',
@@ -1329,8 +1336,20 @@ export const LOCAL_CURRENCY_COLUMNS: ReadonlySet<keyof Stock> = new Set<keyof St
   'trail_low',
   'deal_price',
   'tema_30',
+]);
+
+/**
+ * Financial-statement figures (#405 owner decision): for a `.CL` they are in
+ * the issuer's REPORTING currency — pesos for most, dollars for `BHI.CL` —
+ * which the API does not send. For a non-dollar row they are printed as a bare
+ * number (no "$", no code); dollar rows keep their historical text.
+ * `eps_forward`, `book_value_per_share`, `revenue_per_share` and
+ * `dividend_rate` belong here too but have no screener column today.
+ */
+export const REPORTING_CURRENCY_COLUMNS: ReadonlySet<keyof Stock> = new Set<keyof Stock>([
   'eps_trailing',
   'free_cash_flow_per_share',
+  'free_cash_flow_ttm',
 ]);
 
 /**
@@ -1340,6 +1359,10 @@ export function formatCellValue(stock: Stock, column: TableColumn): string {
   const value = stock[column.key];
   if (LOCAL_CURRENCY_COLUMNS.has(column.key) && !isUsd(stock.currency)) {
     return formatMoney(value as number | string | null | undefined, stock.currency);
+  }
+  if (column.key === 'free_cash_flow_ttm' && !isUsd(stock.currency)) {
+    // Reporting currency unknown: same abbreviations, no "$".
+    return formatAbsoluteAmount(value, false);
   }
   if (column.format) {
     return column.format(value);
