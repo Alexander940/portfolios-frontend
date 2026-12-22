@@ -3,6 +3,7 @@ import { AlertTriangle, CalendarClock, Loader2, Rocket, XCircle } from 'lucide-r
 import { Button, Input } from '@/components/ui';
 import { getErrorMessage, isApiError } from '@/lib/apiErrors';
 import { fmtDate, fmtMoney, fmtNumber, fmtPct } from '@/lib/format';
+import { getStrategy } from '@/features/strategy-builder/service';
 import { createTracker, getStrategyHoldings } from '../service';
 import { useTrackerStore } from '../store';
 import {
@@ -61,6 +62,9 @@ export function ActivationFlow({ strategyId }: { strategyId: string }) {
     isLoading: true,
     fetchError: null,
   });
+  // Nombre de la estrategia para el título (#418). Opcional: la vista previa
+  // no lo espera y, si la petición falla, queda el título genérico.
+  const [strategyName, setStrategyName] = useState<string | null>(null);
   const [capitalInput, setCapitalInput] = useState(String(DEFAULT_CAPITAL));
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -75,6 +79,9 @@ export function ActivationFlow({ strategyId }: { strategyId: string }) {
         if (controller.signal.aborted) return;
         setFetch({ preview: null, isLoading: false, fetchError: getErrorMessage(err) });
       });
+    getStrategy(strategyId, controller.signal)
+      .then((s) => setStrategyName(s.name))
+      .catch(() => {});
     return () => controller.abort();
   }, [strategyId]);
 
@@ -132,15 +139,29 @@ export function ActivationFlow({ strategyId }: { strategyId: string }) {
 
   if (emptyUniverse) {
     return (
-      <div className="card">
-        <div className="trk-empty" data-testid="activation-empty">
-          <AlertTriangle size={32} style={{ color: 'var(--c-warn)' }} aria-hidden />
-          <h3>El universo resolvió vacío</h3>
-          <p>
-            Con los datos actuales, las reglas de la estrategia no seleccionan
-            ningún activo. Revisa la estrategia en el builder antes de activar el
-            tracker.
-          </p>
+      <div>
+        {strategyName && (
+          <div className="page-header">
+            <div className="trk-head">
+              <div className="trk-head-row">
+                <h1 className="page-title" data-testid="activation-strategy-name">
+                  {strategyName}
+                </h1>
+              </div>
+              <p className="page-sub">Activar tracker</p>
+            </div>
+          </div>
+        )}
+        <div className="card">
+          <div className="trk-empty" data-testid="activation-empty">
+            <AlertTriangle size={32} style={{ color: 'var(--c-warn)' }} aria-hidden />
+            <h3>El universo resolvió vacío</h3>
+            <p>
+              Con los datos actuales, las reglas de la estrategia no seleccionan
+              ningún activo. Revisa la estrategia en el builder antes de activar el
+              tracker.
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -149,9 +170,11 @@ export function ActivationFlow({ strategyId }: { strategyId: string }) {
   return (
     <div data-testid="activation-flow">
       <div className="page-header">
-        <div>
+        <div className="trk-head">
           <div className="trk-head-row">
-            <h1 className="page-title">Activar tracker</h1>
+            <h1 className="page-title" data-testid="activation-strategy-name">
+              {strategyName ?? 'Activar tracker'}
+            </h1>
             {preview.data_as_of && (
               <span className="trk-asof" data-testid="activation-asof">
                 <CalendarClock size={12} aria-hidden />
@@ -160,7 +183,7 @@ export function ActivationFlow({ strategyId }: { strategyId: string }) {
             )}
           </div>
           <p className="page-sub">
-            Define el capital, revisa el portafolio que se materializará hoy
+            {strategyName ? 'Activar tracker · ' : ''}Define el capital, revisa el portafolio que se materializará hoy
             (acciones enteras + cash remanente) y activa el seguimiento.
           </p>
         </div>

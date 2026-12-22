@@ -25,6 +25,7 @@ const USER = {
 const TRACKER = {
   tracker_id: '44444444-4444-4444-4444-444444444444',
   strategy_id: STRATEGY_ID,
+  strategy_name: 'Momentum Global',
   strategy_version_id: '55555555-5555-5555-5555-555555555555',
   portfolio_id: '66666666-6666-6666-6666-666666666666',
   status: 'active',
@@ -179,6 +180,81 @@ async function mockTrackerApi(page: Page, opts: MockOptions = {}): Promise<Recor
 const DETAIL_URL = `/dashboard/strategy/${STRATEGY_ID}`;
 
 test.describe('Tracker detail — header, banners y acciones (#5)', () => {
+  test('sin strategy_name (backend anterior) el título cae al rótulo genérico', async ({
+    page,
+  }) => {
+    await seedAuth(page);
+    const legacy: Partial<typeof TRACKER> = { ...TRACKER };
+    delete legacy.strategy_name;
+    await mockTrackerApi(page, { tracker: legacy as typeof TRACKER });
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('tracker-strategy-name')).toHaveText('Strategy Tracker');
+  });
+
+  test('nombre de 120 caracteres a 375 px: sin desplazamiento horizontal y badge visible', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await seedAuth(page);
+    const longName = 'M'.repeat(120);
+    await mockTrackerApi(page, { tracker: { ...TRACKER, strategy_name: longName } });
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('tracker-strategy-name')).toHaveText(longName);
+    await expect(page.getByTestId('tracker-status-badge')).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    // Tampoco queda recortado por un contenedor: el título entero cabe en el ancho.
+    const box = await page.getByTestId('tracker-strategy-name').boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+  });
+
+  test('el título conserva el nombre tras pausar, reanudar y actualizar de versión; nada sale de localhost', async ({
+    page,
+  }) => {
+    // Registrada primero = menor prioridad: sólo ve lo que ningún mock atendió.
+    const escaped: string[] = [];
+    await page.route(
+      (url) => url.hostname !== 'localhost',
+      async (route) => {
+        // Sólo cuentan las llamadas a la API; fuentes y demás estáticos siguen.
+        if (!['xhr', 'fetch'].includes(route.request().resourceType())) {
+          await route.continue();
+          return;
+        }
+        escaped.push(route.request().url());
+        await route.abort();
+      },
+    );
+    await seedAuth(page);
+    await mockTrackerApi(page);
+    await page.goto(DETAIL_URL);
+    const title = page.getByTestId('tracker-strategy-name');
+    await expect(title).toHaveText('Momentum Global');
+
+    await page.getByRole('button', { name: 'Pausar' }).click();
+    await expect(page.getByTestId('tracker-status-badge')).toHaveText('Pausado');
+    await expect(title).toHaveText('Momentum Global');
+
+    await page.getByTestId('tracker-actions').getByRole('button', { name: 'Reanudar' }).click();
+    await expect(page.getByTestId('tracker-status-badge')).toHaveText('Activo');
+    await expect(title).toHaveText('Momentum Global');
+
+    await page.getByRole('button', { name: 'Actualizar versión' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Actualizar versión de la estrategia' });
+    await dialog.getByLabel('Versión destino').fill('3');
+    await dialog.getByRole('button', { name: 'Actualizar versión' }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(title).toHaveText('Momentum Global');
+
+    expect(escaped).toEqual([]);
+  });
+
   test('renderiza header con stats, fechas, badge de status y badge data_as_of', async ({
     page,
   }) => {
@@ -189,6 +265,9 @@ test.describe('Tracker detail — header, banners y acciones (#5)', () => {
     const header = page.getByTestId('tracker-header');
     await expect(header).toBeVisible();
     await expect(page.getByTestId('tracker-status-badge')).toHaveText('Activo');
+    // El título es el nombre de la estrategia, no el rótulo genérico
+    await expect(page.getByTestId('tracker-strategy-name')).toHaveText('Momentum Global');
+    await expect(header.locator('.page-sub')).toContainText('Strategy Tracker');
 
     // Stats formateadas (Decimals llegan como string)
     await expect(page.getByTestId('stat-total-value')).toContainText('$12,345.67');

@@ -27,9 +27,11 @@ export function TrackerHeader() {
   return (
     <header data-testid="tracker-header">
       <div className="page-header">
-        <div>
+        <div className="trk-head">
           <div className="trk-head-row">
-            <h1 className="page-title">Strategy Tracker</h1>
+            <h1 className="page-title" data-testid="tracker-strategy-name">
+              {tracker.strategy_name ?? 'Strategy Tracker'}
+            </h1>
             <TrackerStatusBadge status={tracker.status} />
             {dataAsOf && (
               <span className="trk-asof" data-testid="tracker-asof">
@@ -39,7 +41,9 @@ export function TrackerHeader() {
             )}
           </div>
           <p className="page-sub">
-            Portafolio en vivo de la estrategia
+            {tracker.strategy_name
+              ? 'Strategy Tracker · portafolio en vivo de la estrategia'
+              : 'Portafolio en vivo de la estrategia'}
             {tracker.version !== undefined ? ` · versión ${tracker.version}` : ''}
             {tracker.holdings_count !== undefined
               ? ` · ${tracker.holdings_count} posiciones`
