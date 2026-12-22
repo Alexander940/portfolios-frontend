@@ -25,6 +25,7 @@ const USER = {
 const TRACKER = {
   tracker_id: '44444444-4444-4444-4444-444444444444',
   strategy_id: STRATEGY_ID,
+  strategy_name: 'Momentum Global',
   strategy_version_id: '55555555-5555-5555-5555-555555555555',
   portfolio_id: '66666666-6666-6666-6666-666666666666',
   status: 'active',
@@ -179,6 +180,18 @@ async function mockTrackerApi(page: Page, opts: MockOptions = {}): Promise<Recor
 const DETAIL_URL = `/dashboard/strategy/${STRATEGY_ID}`;
 
 test.describe('Tracker detail — header, banners y acciones (#5)', () => {
+  test('sin strategy_name (backend anterior) el título cae al rótulo genérico', async ({
+    page,
+  }) => {
+    await seedAuth(page);
+    const legacy: Partial<typeof TRACKER> = { ...TRACKER };
+    delete legacy.strategy_name;
+    await mockTrackerApi(page, { tracker: legacy as typeof TRACKER });
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('tracker-strategy-name')).toHaveText('Strategy Tracker');
+  });
+
   test('renderiza header con stats, fechas, badge de status y badge data_as_of', async ({
     page,
   }) => {
@@ -189,6 +202,8 @@ test.describe('Tracker detail — header, banners y acciones (#5)', () => {
     const header = page.getByTestId('tracker-header');
     await expect(header).toBeVisible();
     await expect(page.getByTestId('tracker-status-badge')).toHaveText('Activo');
+    // El título es el nombre de la estrategia, no el rótulo genérico
+    await expect(page.getByTestId('tracker-strategy-name')).toHaveText('Momentum Global');
 
     // Stats formateadas (Decimals llegan como string)
     await expect(page.getByTestId('stat-total-value')).toContainText('$12,345.67');

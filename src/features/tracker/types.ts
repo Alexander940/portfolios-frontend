@@ -16,6 +16,8 @@ export type ApiNumber = number | string;
 export interface TrackerResponse {
   tracker_id: string;
   strategy_id: string;
+  /** Título del detalle; opcional hasta que el backend que lo envía esté desplegado. */
+  strategy_name?: string;
   strategy_version_id: string;
   portfolio_id: string;
   status: TrackerStatus;
