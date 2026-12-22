@@ -303,6 +303,109 @@ test.describe('Moneda en posiciones, screener y modal (#408)', () => {
     await expect(usdRow).not.toContainText('$');
   });
 
+  test('moneda del reporte: en el screener, EPS / FCF de un .CL van sin «$» ni «COP»; la fila USD igual', async ({
+    page,
+  }) => {
+    const stock = (o: Json): Json => ({
+      symbol_id: 'sc-x', ticker: 'XXX', name: 'X Corp', country: 'US', exchange: 'NASDAQ',
+      sector: 'Technology', rating: 2, pe_ratio: 20, currency: 'USD',
+      eps_trailing: '6.4200', free_cash_flow_per_share: '7.1000', free_cash_flow_ttm: '108000000000.00',
+      ...o,
+    });
+    const results = [
+      stock({ symbol_id: 'sc-aapl', ticker: 'AAPL', name: 'Apple Inc.' }),
+      // BHI.CL: cotiza en pesos pero reporta en dólares — la moneda del reporte
+      // no viene en la API, así que las cifras van sin símbolo.
+      stock({
+        symbol_id: 'sc-bhi', ticker: 'BHI.CL', name: 'BHI S.A.', country: 'CO', exchange: 'BVC',
+        sector: 'Financials', currency: 'COP',
+        eps_trailing: '0.3100', free_cash_flow_per_share: '0.2500', free_cash_flow_ttm: '1250000000.00',
+      }),
+    ];
+    await page.route('**/screener/options*', (route) =>
+      route.fulfill({ json: { countries: ['US', 'CO'], exchanges: ['NASDAQ', 'BVC'], sectors: ['Financials'] } }),
+    );
+    await page.route('**/screener/presets/**', (route) =>
+      route.fulfill({ json: { items: [], total: 0, limit: 50, offset: 0 } }),
+    );
+    await page.route('**/screener/', (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      return route.fulfill({ json: { results, total_count: 2, limit: 50, offset: 0 } });
+    });
+
+    await page.goto('/dashboard/screening', { waitUntil: 'domcontentloaded' });
+    const clRow = page.locator('tbody tr', { hasText: 'BHI.CL' });
+    await expect(clRow).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: 'Fundamentals', exact: true }).click();
+
+    const headers = (await page.locator('table thead th').allInnerTexts()).map((t) => t.trim());
+    // Las cabeceras van en mayúsculas por CSS: se comparan sin distinguir.
+    const col = (label: string) => headers.findIndex((h) => h.toUpperCase() === label.toUpperCase());
+    const cell = async (row: Locator, label: string) =>
+      (await row.locator('td').nth(col(label)).innerText()).trim();
+
+    expect(await cell(clRow, 'EPS')).toBe('0.31');
+    expect(await cell(clRow, 'FCF / Share')).toBe('0.25');
+    expect(await cell(clRow, 'FCF (TTM)')).toBe('1.25B');
+
+    const usdRow = page.locator('tbody tr', { hasText: 'AAPL' });
+    expect(await cell(usdRow, 'EPS')).toBe('6.42');
+    expect(await cell(usdRow, 'FCF / Share')).toBe('7.10');
+    expect(await cell(usdRow, 'FCF (TTM)')).toBe('$108.00B');
+  });
+
+  test('moneda del reporte: en el modal, EPS y FCF por acción de un .CL van sin «$» ni «COP»', async ({
+    page,
+  }) => {
+    const base = readFixture<Json>('symbol-snapshot-panels.json');
+    const symbolId = base.symbol_id as string;
+    const snapshot: Json = {
+      ...base, ticker: 'BHI.CL', name: 'BHI S.A.', exchange: 'BVC', country: 'CO',
+      currency: 'COP', close: '450.0000', prev_close: '445.0000',
+      eps_trailing: '0.3100', free_cash_flow_per_share: '0.2500',
+    };
+    await page.route('**/symbols/**', (route) => {
+      const req = route.request();
+      if (!isApiCall(req.resourceType())) return route.fallback();
+      const url = new URL(req.url());
+      if (url.pathname.endsWith('/symbols/search')) {
+        return route.fulfill({
+          json: [{ symbol_id: symbolId, ticker: 'BHI.CL', name: 'BHI S.A.', exchange: 'BVC', sector: 'Financials' }],
+        });
+      }
+      if (url.pathname.endsWith(`/symbols/${symbolId}/snapshot`)) return route.fulfill({ json: snapshot });
+      if (url.pathname.endsWith(`/symbols/${symbolId}/prices`)) {
+        return route.fulfill({
+          json: {
+            symbol_id: symbolId, ticker: 'BHI.CL', name: 'BHI S.A.', exchange: 'BVC', sector: 'Financials',
+            period: url.searchParams.get('period') ?? '',
+            prices: [{ date: '2026-12-18', open: 445, high: 452, low: 440, close: 450, volume: 1000 }],
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: { detail: 'not mocked' } });
+    });
+    await page.route('**/alerts**', (route) => {
+      const req = route.request();
+      if (!isApiCall(req.resourceType())) return route.fallback();
+      const path = new URL(req.url()).pathname;
+      if (path.endsWith('/events/unread-count')) return route.fulfill({ json: { count: 0 } });
+      if (path.endsWith('/alerts/fields')) return route.fulfill({ json: [] });
+      return route.fulfill({ json: { items: [], total: 0, limit: 200, offset: 0 } });
+    });
+
+    await page.goto('/dashboard/alerts');
+    await page.locator('.search-input').fill('BHI');
+    await page.locator('.search-result').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByTestId('symbol-indicator-panels')).toBeVisible();
+    const value = (id: string) =>
+      dialog.locator(`[data-testid="symbol-panel-row"][data-row="${id}"]`).getByTestId('row-value');
+    await expect(dialog.getByTestId('symbol-price')).toHaveText('COP 450');
+    await expect(value('eps_trailing')).toHaveText('0.31');
+    await expect(value('free_cash_flow_per_share')).toHaveText('0.25');
+  });
+
   test('T7: el modal del símbolo .CL pinta el precio en pesos y la capitalización en dólares', async ({
     page,
   }) => {
