@@ -25,6 +25,7 @@ const USER = {
 const TRACKER = {
   tracker_id: '44444444-4444-4444-4444-444444444444',
   strategy_id: STRATEGY_ID,
+  strategy_name: 'Momentum Global',
   strategy_version_id: '55555555-5555-5555-5555-555555555555',
   portfolio_id: '66666666-6666-6666-6666-666666666666',
   status: 'active',
@@ -105,6 +106,9 @@ interface MockOptions {
   createDetail?: string;
   /** GET /tracker responde 404 solo las primeras N veces (default: hasta el POST). */
   notFoundTimes?: number;
+  /** GET /strategies/{id} (#418): status (default 200) y retraso opcional. */
+  strategyStatus?: number;
+  strategyDelayMs?: number;
 }
 
 async function seedAuth(page: Page): Promise<void> {
@@ -164,6 +168,19 @@ async function mockActivationApi(
 
     if (url.pathname.endsWith('/holdings')) {
       await route.fulfill({ json: opts.preview ?? PREVIEW });
+      return;
+    }
+    if (method === 'GET' && url.pathname.endsWith(`/strategies/${STRATEGY_ID}`)) {
+      if (opts.strategyDelayMs) {
+        await new Promise((r) => setTimeout(r, opts.strategyDelayMs));
+      }
+      if (opts.strategyStatus && opts.strategyStatus !== 200) {
+        await route.fulfill({ status: opts.strategyStatus, json: { detail: 'boom' } });
+      } else {
+        await route.fulfill({
+          json: { strategy_id: STRATEGY_ID, name: 'Momentum Global', latest_version: 1 },
+        });
+      }
       return;
     }
     if (url.pathname.endsWith('/tracker')) {
@@ -312,6 +329,77 @@ test.describe('Flujo de activación (#6)', () => {
 
     await expect(page.getByTestId('tracker-header')).toBeVisible();
     await expect(page.getByTestId('activation-flow')).not.toBeVisible();
+  });
+
+  test('el título es el nombre de la estrategia y, tras activar, el detalle también; nada sale de localhost', async ({
+    page,
+  }) => {
+    // Registrada primero = menor prioridad: sólo ve lo que ningún mock atendió.
+    const escaped: string[] = [];
+    await page.route(
+      (url) => url.hostname !== 'localhost',
+      async (route) => {
+        if (!['xhr', 'fetch'].includes(route.request().resourceType())) {
+          await route.continue();
+          return;
+        }
+        escaped.push(route.request().url());
+        await route.abort();
+      },
+    );
+    await seedAuth(page);
+    await mockActivationApi(page);
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('activation-strategy-name')).toHaveText('Momentum Global');
+    await expect(page.getByTestId('activation-flow').locator('.page-sub')).toContainText(
+      'Activar tracker',
+    );
+
+    await page.getByTestId('activation-cta').click();
+    await expect(page.getByTestId('tracker-strategy-name')).toHaveText('Momentum Global');
+    expect(escaped).toEqual([]);
+  });
+
+  test('GET /strategies/{id} falla → título genérico y la activación funciona igual', async ({
+    page,
+  }) => {
+    await seedAuth(page);
+    const calls = await mockActivationApi(page, { strategyStatus: 500 });
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('activation-table')).toBeVisible();
+    await expect(page.getByTestId('activation-strategy-name')).toHaveText('Activar tracker');
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+
+    await page.getByTestId('activation-cta').click();
+    await expect(page.getByTestId('tracker-header')).toBeVisible();
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/tracker'))).toBe(true);
+  });
+
+  test('la vista previa no espera al nombre: aparece antes que una respuesta lenta', async ({
+    page,
+  }) => {
+    await seedAuth(page);
+    await mockActivationApi(page, { strategyDelayMs: 3000 });
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('activation-table')).toBeVisible({ timeout: 2000 });
+    await expect(page.getByTestId('activation-strategy-name')).toHaveText('Activar tracker');
+    await expect(page.getByTestId('activation-strategy-name')).toHaveText('Momentum Global', {
+      timeout: 6000,
+    });
+  });
+
+  test('universo vacío → también muestra el nombre de la estrategia', async ({ page }) => {
+    await seedAuth(page);
+    await mockActivationApi(page, {
+      preview: { ...PREVIEW, holdings: [], warnings: ['universe resolved empty'] },
+    });
+    await page.goto(DETAIL_URL);
+
+    await expect(page.getByTestId('activation-empty')).toBeVisible();
+    await expect(page.getByTestId('activation-strategy-name')).toHaveText('Momentum Global');
   });
 
   test('universo vacío → estado dedicado sin tabla', async ({ page }) => {
