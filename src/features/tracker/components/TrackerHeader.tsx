@@ -27,7 +27,7 @@ export function TrackerHeader() {
   return (
     <header data-testid="tracker-header">
       <div className="page-header">
-        <div>
+        <div className="trk-head">
           <div className="trk-head-row">
             <h1 className="page-title" data-testid="tracker-strategy-name">
               {tracker.strategy_name ?? 'Strategy Tracker'}

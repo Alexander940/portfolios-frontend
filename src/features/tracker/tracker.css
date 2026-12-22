@@ -53,6 +53,16 @@
   flex-wrap: wrap;
 }
 
+/* El título es el nombre de la estrategia (texto del usuario): un nombre largo
+   parte en varias líneas en vez de empujar el encabezado fuera de la pantalla. */
+.trk-head {
+  min-width: 0;
+}
+.trk-head-row .page-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .trk-dates {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
