@@ -7,6 +7,7 @@
  * vacía, no finito) es `null` y se pinta como «—»; nunca como 0 ni `NaN`.
  */
 import type { DecimalValue } from '@/services/symbolService';
+import { formatMoney, isUsd } from '@/lib/format';
 
 export type Numeric = DecimalValue | null | undefined;
 
@@ -35,10 +36,14 @@ export function fmtDecimal(value: Numeric, decimals = 2): string {
   return n === null ? DASH : fixed(n, decimals);
 }
 
-/** "$143.90" / "-$3.10"; «—» si falta. */
-export function fmtPrice(value: Numeric, decimals = 2): string {
+/**
+ * "$143.90" / "-$3.10"; «—» si falta. Con una moneda que no es el dólar
+ * (`currency` del snapshot, #408) delega en `formatMoney`: "COP 26.500".
+ */
+export function fmtPrice(value: Numeric, decimals = 2, currency?: string | null): string {
   const n = toNum(value);
   if (n === null) return DASH;
+  if (!isUsd(currency)) return formatMoney(n, currency, decimals);
   return `${n < 0 ? '-' : ''}$${fixed(Math.abs(n), decimals)}`;
 }
 
@@ -121,10 +126,15 @@ export function fmtAxisDate(dateStr: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
 }
 
-/** Eje Y del gráfico: "$144". */
-export function fmtAxisPrice(value: Numeric): string {
+/**
+ * Eje Y del gráfico: "$144". En otra moneda solo el número con separador de
+ * miles ("26.500"): el código ya va en la cabecera y el eje mide 52 px.
+ */
+export function fmtAxisPrice(value: Numeric, currency?: string | null): string {
   const n = toNum(value);
-  return n === null ? '' : `$${n.toFixed(0)}`;
+  if (n === null) return '';
+  if (!isUsd(currency)) return formatMoney(n, currency).replace(/^(-?)[A-Z]{3} /, '$1');
+  return `$${n.toFixed(0)}`;
 }
 
 /* ------------------------------------------------------------------ *

@@ -34,8 +34,14 @@ export type RowFormat =
   | 'pointsDiffFromFraction'
   /** Múltiplo: "32.50x". */
   | 'multiple'
-  /** USD por acción: "$152.89". */
+  /** USD por acción: "$152.89" (en la moneda de cotización si no es USD, #408). */
   | 'money'
+  /**
+   * Cifra de estados financieros por acción (EPS, FCF por acción): "$4.43" en
+   * un símbolo en dólares; fuera del dólar, número sin símbolo ("0.31"),
+   * porque va en la moneda del REPORTE del emisor y la API no la envía (#408).
+   */
+  | 'reportMoney'
   /** USD absolutos abreviados + categoría (`also[0]`): "$3.50T · Mega Cap". */
   | 'marketCap'
   /** "Sí" / "No". */
@@ -254,8 +260,8 @@ export const SYMBOL_PANELS: readonly Panel[] = [
       { label: 'P/CF', field: 'pcf_ratio', format: 'multiple' },
       // fundamentals: fracciones
       { label: 'Dividend yield', field: 'dividend_yield', format: 'percentFromFraction' },
-      { label: 'EPS trailing', field: 'eps_trailing', format: 'money' },
-      { label: 'FCF por acción', field: 'free_cash_flow_per_share', format: 'money' },
+      { label: 'EPS trailing', field: 'eps_trailing', format: 'reportMoney' },
+      { label: 'FCF por acción', field: 'free_cash_flow_per_share', format: 'reportMoney' },
       { label: 'FCF yield', field: 'free_cash_flow_yield_ttm', format: 'percentFromFraction' },
     ],
   },

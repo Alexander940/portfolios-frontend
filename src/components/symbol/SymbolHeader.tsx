@@ -13,6 +13,8 @@ interface SymbolHeaderProps {
   prevClose: DecimalValue | null | undefined;
   /** El snapshot aún no respondió: precio y cambio del día en esqueleto. */
   isLoading: boolean;
+  /** Moneda del precio (#408); ausente → dólar. */
+  currency?: string | null;
 }
 
 const MONO = { fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' } as const;
@@ -30,6 +32,7 @@ export function SymbolHeader({
   close,
   prevClose,
   isLoading,
+  currency,
 }: SymbolHeaderProps) {
   const change = priceChange(close, prevClose);
   const direction = change?.direction ?? 'none';
@@ -87,7 +90,7 @@ export function SymbolHeader({
               className="text-[28px] font-semibold leading-none"
               style={{ ...MONO, color: 'var(--c-text)' }}
             >
-              {fmtPrice(close)}
+              {fmtPrice(close, 2, currency)}
             </span>
             <span
               data-testid="symbol-day-change"

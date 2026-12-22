@@ -27,6 +27,8 @@ interface SymbolPriceChartProps {
   prices: PricePoint[];
   isLoading: boolean;
   hasError: boolean;
+  /** Moneda de las barras (#408); ausente → dólar. */
+  currency?: string | null;
 }
 
 /**
@@ -42,6 +44,7 @@ export function SymbolPriceChart({
   prices,
   isLoading,
   hasError,
+  currency,
 }: SymbolPriceChartProps) {
   const first = prices.length > 0 ? prices[0] : null;
   const last = prices.length > 0 ? prices[prices.length - 1] : null;
@@ -123,10 +126,10 @@ export function SymbolPriceChart({
               <YAxis
                 domain={['auto', 'auto']}
                 tick={{ fontSize: 11, fill: '#9ca3af' }}
-                tickFormatter={fmtAxisPrice}
+                tickFormatter={(v: number) => fmtAxisPrice(v, currency)}
                 width={52}
               />
-              <Tooltip content={<ChartTooltip />} />
+              <Tooltip content={<ChartTooltip currency={currency} />} />
               <Area
                 type="monotone"
                 dataKey="close"
@@ -147,9 +150,9 @@ export function SymbolPriceChart({
           className="flex flex-wrap gap-x-6 gap-y-1 border-t pt-3 text-xs"
           style={{ borderColor: 'var(--c-border)' }}
         >
-          <Stat label="Apertura" value={fmtPrice(last.open)} />
-          <Stat label="Máximo" value={fmtPrice(last.high)} />
-          <Stat label="Mínimo" value={fmtPrice(last.low)} />
+          <Stat label="Apertura" value={fmtPrice(last.open, 2, currency)} />
+          <Stat label="Máximo" value={fmtPrice(last.high, 2, currency)} />
+          <Stat label="Mínimo" value={fmtPrice(last.low, 2, currency)} />
           <Stat label="Volumen" value={fmtVolume(last.volume)} />
         </div>
       )}
@@ -179,19 +182,20 @@ interface ChartTooltipProps {
   active?: boolean;
   payload?: { payload: PricePoint }[];
   label?: string | number;
+  currency?: string | null;
 }
 
-function ChartTooltip({ active, payload, label }: ChartTooltipProps) {
+function ChartTooltip({ active, payload, label, currency }: ChartTooltipProps) {
   if (!active || !payload?.length) return null;
   const p = payload[0].payload;
   return (
     <div className="bg-white rounded-lg shadow-lg border border-gray-200 p-3 text-xs">
       <div className="font-semibold text-gray-900 mb-1">{label}</div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-gray-600">
-        <span>Apertura</span><span className="text-right font-medium">{fmtPrice(p.open)}</span>
-        <span>Máximo</span><span className="text-right font-medium">{fmtPrice(p.high)}</span>
-        <span>Mínimo</span><span className="text-right font-medium">{fmtPrice(p.low)}</span>
-        <span>Cierre</span><span className="text-right font-semibold text-gray-900">{fmtPrice(p.close)}</span>
+        <span>Apertura</span><span className="text-right font-medium">{fmtPrice(p.open, 2, currency)}</span>
+        <span>Máximo</span><span className="text-right font-medium">{fmtPrice(p.high, 2, currency)}</span>
+        <span>Mínimo</span><span className="text-right font-medium">{fmtPrice(p.low, 2, currency)}</span>
+        <span>Cierre</span><span className="text-right font-semibold text-gray-900">{fmtPrice(p.close, 2, currency)}</span>
         <span>Volumen</span><span className="text-right font-medium">{fmtVolume(p.volume)}</span>
       </div>
     </div>

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layers, Loader2, RefreshCw, Save, Shield } from 'lucide-react';
-import { Modal, Button, toast } from '@/components/ui';
+import { Modal, Button, LocalPrice, toast } from '@/components/ui';
 import { getErrorMessage, isApiError } from '@/lib/apiErrors';
-import { fmtDate, fmtMoney, fmtPct } from '@/lib/format';
+import { fmtDate, fmtMoney, fmtPct, showsLocalPrice } from '@/lib/format';
+import { skipReasonLabel } from '@/lib/skipReasons';
 import {
   applyRebalance,
   buildCompositeRebalanceApplyRequest,
@@ -19,7 +20,6 @@ import {
   type RebalanceDiffItem,
   type RebalancePreviewResponse,
   type RebalanceRequest,
-  type RebalanceSkipReason,
   type RebalanceSleeveResolved,
   type RebalanceWeighting,
 } from '@/services/portfolioService';
@@ -123,12 +123,6 @@ const COUNT_LABEL: Record<RebalanceDiffAction, [singular: string, plural: string
   unchanged: ['unchanged', 'unchanged'],
 };
 
-const SKIP_REASON: Record<RebalanceSkipReason, string> = {
-  no_price: 'no current price data',
-  too_small: 'allocation too small to buy one share',
-  // épica #175 — the name is the target of a pending acquisition.
-  pending_deal: 'pending acquisition (M&A)',
-};
 
 const FIELD_CLS =
   'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:border-transparent disabled:bg-gray-100 disabled:text-gray-400';
@@ -971,7 +965,20 @@ export function RebalancePortfolioModal({
                         {d.delta > 0 ? `+${d.delta.toLocaleString()}` : d.delta.toLocaleString()}
                       </td>
                       <td className="px-3 py-2 text-right text-gray-700">
-                        {d.price !== null ? fmtMoney(d.price) : '—'}
+                        {/* #408: a non-dollar name shows its local price + rate on hover;
+                            the amount (next cell) and the totals stay in USD. */}
+                        {showsLocalPrice(d.currency, d.price_local) ? (
+                          <LocalPrice
+                            currency={d.currency}
+                            priceLocal={d.price_local}
+                            fxRate={d.fx_rate}
+                            priceUsd={d.price}
+                          />
+                        ) : d.price !== null ? (
+                          fmtMoney(d.price)
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="px-3 py-2 text-right text-gray-700">
                         {fmtMoney(d.amount)}
@@ -993,7 +1000,7 @@ export function RebalancePortfolioModal({
               <ul className="text-xs text-amber-800 space-y-0.5">
                 {preview.skipped.map((s) => (
                   <li key={s.ticker}>
-                    <strong>{s.ticker}</strong> — {SKIP_REASON[s.reason]}
+                    <strong>{s.ticker}</strong> — {skipReasonLabel(s.reason)}
                   </li>
                 ))}
               </ul>
