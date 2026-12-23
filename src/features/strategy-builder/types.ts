@@ -34,7 +34,13 @@ export type Cadence = 'weekly' | 'monthly' | 'quarterly' | 'semiannual' | 'annua
  *  (see RebalanceSpec.on). */
 export type RebalanceOn = 'period_start' | 'period_end';
 export type Currency = 'USD';
-export type Benchmark = 'SPY';
+/** #428: the benchmark is derived from the market, never chosen — SPY for the
+ *  US, ICOLCAP.CL (iShares MSCI COLCAP) for Colombia. The backend rejects a
+ *  benchmark of the other market (`benchmark_market_error`). */
+export type Benchmark = 'SPY' | 'ICOLCAP.CL';
+/** #428: a strategy is either US or Colombian. Read by the backend from
+ *  `universe.country` / `universe.exchange` (`spec_market`); none → US. */
+export type Market = 'US' | 'CO';
 export type PerformanceMetric =
   | 'total_return'
   | 'cagr'
@@ -44,8 +50,9 @@ export type PerformanceMetric =
   | 'alpha'
   | 'max_drawdown';
 
-/** General/meta parameters — currency + benchmark are locked (US-only / SPY);
- *  performance_metric is the headline strategy-vs-benchmark comparison metric. */
+/** General/meta parameters — currency is locked (USD), the benchmark follows
+ *  the market (#428); performance_metric is the headline strategy-vs-benchmark
+ *  comparison metric. */
 export interface GeneralSpec {
   instrument_type: InstrumentType;
   currency: Currency;
@@ -1155,9 +1162,14 @@ export interface RebalanceDetailOut {
 
 export interface BuilderConfig {
   name: string;
-  // general parameters (currency + benchmark are locked; metric is selectable)
+  // general parameters (currency is locked, the benchmark follows the market;
+  // metric is selectable)
   performanceMetric: PerformanceMetric;
-  // investment universe (instrument type + country are locked)
+  /** #428 — the strategy's market. 'US' (default) is the pre-#428 universe:
+   *  `country: ['US']` + SPY, byte-identical spec. 'CO' = `country: ['CO']` +
+   *  ICOLCAP.CL; with a basket only the benchmark follows it. Never mixed. */
+  market: Market;
+  // investment universe (instrument type is locked; country follows the market)
   /** #296 — where the BASE universe comes from. 'filters' (default) = the
    *  pre-#296 universe (country US + company size + rules), byte-identical
    *  payload. 'basket' = `universe.basket_id` replaces country / company size

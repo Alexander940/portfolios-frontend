@@ -64,6 +64,12 @@ type ResultsTab = 'overview' | 'selection' | 'rebalances';
 const WARNING_LABELS: Record<string, string> = {
   basket_user_static: 'Custom basket — survivorship bias',
   basket_weight: 'Index weight fallback',
+  // #421 — Colombian market (#422–#426).
+  universe_without_market: 'Universe without a market',
+  co_fill_at_close: 'Colombia — filled at the close',
+  co_no_liquidity_floor: 'Colombia — no liquidity floor',
+  co_top_n_exceeds_universe: 'Colombia — more holdings than the universe',
+  co_sector_cap_loose: 'Colombia — sector cap too loose',
 };
 
 function splitWarning(w: string): { label: string | null; text: string } {

@@ -22,6 +22,8 @@ import {
   type Layer1Spec,
   type Layer3Method,
   type LayeredWeightingSpec,
+  type Benchmark,
+  type Market,
   type MarketCapBucket,
   type OrGroupSpec,
   type PerformanceMetric,
@@ -29,6 +31,7 @@ import {
   type RebalanceOn,
   type RebalanceSpec,
   type RuleEntry,
+  type RuleSectionKey,
   type ScreenerFieldKey,
   type StrategySpec,
   type UniverseSpec,
@@ -87,7 +90,7 @@ export interface ScreenerFilterDef {
   staticOptions?: readonly string[];
   /** Sections this filter may be added in (default: all three). `country` and
    *  `market_cap_category` are hold-only rows: the universe edits them with
-   *  dedicated controls (country locked to US, the company-size picker). */
+   *  dedicated controls (the market picker, the company-size picker). */
   sections?: FilterSection[];
   /** For type 'boolean': only a True value is meaningful (the backend gates on
    *  truthiness, so =False is a no-op). The modal renders an on/off, not Yes/No. */
@@ -202,14 +205,14 @@ export const SCREENER_FILTERS: ScreenerFilterDef[] = [
   // Multiselect (alias sym; current-only classification — a documented PIT caveat).
   // `exchange` and `sector` are offered in all three sections (#375: the
   // universe sector is an ordinary Additional-rules row, multi-value and usable
-  // inside an OR group). `country` is omitted (universe is locked to US).
+  // inside an OR group). `country` is omitted (the market picker sets it, #428).
   { key: 'exchange', label: 'Exchange', type: 'multiselect', optionsKey: 'exchanges', hint: 'Listing exchange (e.g. NASDAQ, NYSE). Classification is current-only (not point-in-time).', category: 'Classification' },
   { key: 'sector', label: 'Sector', type: 'multiselect', optionsKey: 'sectors', hint: 'GICS / FMP sector. As an Additional rule it narrows the universe and therefore the Layer-1 sector weighting base. Classification is current-only (not point-in-time).', category: 'Classification' },
   // Hold-conditions-only rows (#310): the universe edits these with dedicated
-  // controls (country locked to US, the company-size picker), so they are not
+  // controls (the market picker, the company-size picker), so they are not
   // offered as universe/selection rows — but `hold_filters` is its own screen
   // and «Copy from universe» brings them across.
-  { key: 'country', label: 'Country', type: 'multiselect', optionsKey: 'countries', sections: ['hold'], hint: 'Listing country. Hold conditions only — the universe is locked to US.', category: 'Classification' },
+  { key: 'country', label: 'Country', type: 'multiselect', optionsKey: 'countries', sections: ['hold'], hint: 'Listing country. Hold conditions only — the universe takes it from the market.', category: 'Classification' },
   { key: 'market_cap_category', label: 'Company size', type: 'multiselect', staticOptions: ['mega', 'large', 'mid', 'small', 'micro', 'nano'], sections: ['hold'], hint: 'Market-cap bucket (mega > $200B … nano < $50M). Hold conditions only — the universe uses its own company-size picker.', category: 'Classification' },
   // Indicador de noticias (épica #262, alias `news`, lag 1 día). Ambas secciones.
   // En un backtest el linter PIT lo rechaza hasta que el backend tenga
@@ -600,6 +603,7 @@ export const REBALANCE_ON_OPTIONS: { k: RebalanceOn; label: string }[] = [
 export const DEFAULT_CONFIG: BuilderConfig = {
   name: 'Untitled strategy',
   performanceMetric: 'total_return',
+  market: 'US',
   universeSource: 'filters',
   basketId: null,
   companySizes: [],
@@ -735,6 +739,9 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
     saved.weight === 'basket_weight' && universeSource !== 'basket'
       ? 'equal'
       : (saved.weight ?? DEFAULT_CONFIG.weight);
+  // #428: configs saved before the market picker have no key → the US (the
+  // only market until then). Validated, like `universeSource`.
+  const market: Market = saved.market === 'CO' ? 'CO' : 'US';
   const out = {
     ...DEFAULT_CONFIG,
     ...cfg,
@@ -748,6 +755,7 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
     universeSource,
     basketId,
     weight,
+    market,
   };
   // Strip the migrated knob props so the knob→row migration above runs at most
   // once per stored config (a re-normalize must not resurrect a deleted row).
@@ -984,11 +992,15 @@ export function buildUniverse(cfg: BuilderConfig): UniverseSpec {
     addRuleEntries(universe, cfg.additionalRules, 'universe');
     return universe;
   }
-  // Only `country` is fixed (US-only product decision, #104). Everything else —
+  // Only `country` is fixed: the market's (#104 US-only, #428 US or CO — a US
+  // strategy keeps exactly its pre-#428 `country: ['US']`). Everything else —
   // including rating / smart_momentum / trend_strength since issue #98 — is
   // opt-in via the filter rows: strategies carry no default filters.
-  const universe: UniverseSpec = { country: ['US'] };
-  if (cfg.companySizes.length) universe.market_cap_category = cfg.companySizes;
+  // Colombia has no company-size history (#424): the picker is hidden and its
+  // value never emitted, even if a draft still carries one.
+  const market: Market = cfg.market === 'CO' ? 'CO' : 'US';
+  const universe: UniverseSpec = { country: [market] };
+  if (market === 'US' && cfg.companySizes.length) universe.market_cap_category = cfg.companySizes;
   if (cfg.excluded.length) universe.exclude = cfg.excluded.map((e) => e.symbolId);
   addRuleEntries(universe, cfg.additionalRules, 'universe');
   return universe;
@@ -1176,6 +1188,212 @@ export function usesIndexWeight(cfg: BuilderConfig): boolean {
   return cfg.universeSource === 'basket' && cfg.weight === 'basket_weight';
 }
 
+// ---- market (#428): US or Colombia, never mixed ----
+
+/** The benchmark of each market (mirror of the backend `BENCHMARK_MARKET`). */
+export const MARKET_OPTIONS: { k: Market; label: string; country: string; benchmark: Benchmark; benchmarkLabel: string }[] = [
+  { k: 'US', label: 'United States', country: 'United States', benchmark: 'SPY', benchmarkLabel: 'S&P 500 (SPY)' },
+  { k: 'CO', label: 'Colombia', country: 'Colombia', benchmark: 'ICOLCAP.CL', benchmarkLabel: 'MSCI COLCAP (ICOLCAP)' },
+];
+
+/** The benchmark the spec carries for `market` (anything but 'CO' is the US). */
+export function benchmarkFor(market: Market | undefined): Benchmark {
+  return market === 'CO' ? 'ICOLCAP.CL' : 'SPY';
+}
+
+const CO_COUNTRIES: ReadonlySet<string> = new Set(['CO']);
+const CO_EXCHANGES: ReadonlySet<string> = new Set(['BVC']);
+const isCoValue = (key: 'country' | 'exchange', v: unknown) =>
+  (key === 'country' ? CO_COUNTRIES : CO_EXCHANGES).has(String(v).trim().toUpperCase());
+
+/** Market of a stored spec, as the backend reads it (`spec_market` /
+ *  `backtest_market`): `universe.country` / `universe.exchange` decide — CO
+ *  only when EVERYTHING they name is CO / BVC (a mix is the US); neither (a
+ *  basket, or no market at all) → the benchmark, which the backend keeps in
+ *  step with the universe; else the US. */
+export function specMarket(spec: StrategySpec): Market {
+  const u = (spec?.universe ?? {}) as Record<string, unknown>;
+  const named: boolean[] = [];
+  for (const key of ['country', 'exchange'] as const) {
+    const vals = u[key];
+    if (Array.isArray(vals)) for (const v of vals) named.push(isCoValue(key, v));
+  }
+  if (named.length) return named.every(Boolean) ? 'CO' : 'US';
+  return spec?.general?.benchmark === 'ICOLCAP.CL' ? 'CO' : 'US';
+}
+
+/** Ranking fields with no Colombian history in any window (#424): hidden from
+ *  «Rank by» in a Colombian strategy. */
+const CO_HIDDEN_SORTS: ReadonlySet<string> = new Set(['news_score', 'market_cap']);
+
+/** Whether a catalog field is hidden in `market`'s form (#428): in Colombia the
+ *  news filters and the company size have no history (#424), so they are not
+ *  offered in any of the three rule sections. */
+export function fieldHiddenInMarket(key: string, market: Market): boolean {
+  if (market !== 'CO') return false;
+  if (key === 'market_cap_category') return true;
+  return FIELD_BY_KEY.get(key as ScreenerFieldKey)?.category === 'News';
+}
+
+/** Whether a «Rank by» option is hidden in `market`'s form. */
+export function sortHiddenInMarket(key: string, market: Market): boolean {
+  return market === 'CO' && CO_HIDDEN_SORTS.has(key);
+}
+
+/** One thing the form would remove on a market switch (shown in the dialog). */
+export interface MarketConflict {
+  label: string;
+}
+
+/** Does one rule (or OR-option entry) not apply in `target`? Hidden fields,
+ *  and `country` / `exchange` values of the other market (the backend would
+ *  read the universe as the other market, or a mix as the US). */
+function entryConflicts(e: RuleEntry | FilterOption[number], target: Market): boolean {
+  if (isFilterGroup(e)) return false;
+  if (isComparisonRule(e)) {
+    const right = 'field' in e.right ? e.right.field : '';
+    return fieldHiddenInMarket(e.left, target) || (!!right && fieldHiddenInMarket(right, target));
+  }
+  const key = e.key;
+  if (fieldHiddenInMarket(key, target)) return true;
+  if (key !== 'country' && key !== 'exchange') return false;
+  const vals = isOpaqueEntry(e) ? e.raw : e.values;
+  if (!Array.isArray(vals)) return false;
+  return vals.some((v) => isCoValue(key, v) !== (target === 'CO'));
+}
+
+function entryLabel(e: RuleEntry | FilterOption[number]): string {
+  if (isComparisonRule(e)) return formatComparison(e);
+  if (isFilterGroup(e)) return 'OR group';
+  if (isOpaqueEntry(e)) {
+    const def = FIELD_BY_KEY.get(e.key as ScreenerFieldKey);
+    return `${def?.label ?? e.key}${Array.isArray(e.raw) ? ` ${e.raw.join(', ')}` : ''}`;
+  }
+  const def = FIELD_BY_KEY.get(e.key);
+  return def ? `${def.label} ${formatFilterValue(e, def)}` : e.key;
+}
+
+const RULE_SECTION_LABEL: Record<RuleSectionKey, string> = {
+  additionalRules: 'Additional rules',
+  selectionFilters: 'Selection rules',
+  holdFilters: 'Hold conditions',
+};
+const RULE_SECTIONS: RuleSectionKey[] = ['additionalRules', 'selectionFilters', 'holdFilters'];
+
+/** What `applyMarket(cfg, target)` would remove — empty when the switch
+ *  loses nothing (then the form switches without asking). */
+export function marketConflicts(cfg: BuilderConfig, target: Market): MarketConflict[] {
+  const out: MarketConflict[] = [];
+  if (target === 'CO' && cfg.companySizes.length) {
+    const labels = cfg.companySizes.map((k) => MARKET_CAP_BUCKETS.find((b) => b.k === k)?.label ?? k);
+    out.push({ label: `Company size: ${labels.join(', ')}` });
+  }
+  for (const section of RULE_SECTIONS) {
+    const where = RULE_SECTION_LABEL[section];
+    for (const r of cfg[section]) {
+      if (isFilterGroup(r)) {
+        for (const opt of r.options) {
+          for (const e of opt) {
+            if (entryConflicts(e, target)) out.push({ label: `${where} (OR group): ${entryLabel(e)}` });
+          }
+        }
+      } else if (entryConflicts(r, target)) {
+        out.push({ label: `${where}: ${entryLabel(r)}` });
+      }
+    }
+  }
+  if (sortHiddenInMarket(cfg.sortBy, target)) {
+    const label = SORT_FIELDS.find((f) => f.k === cfg.sortBy)?.label ?? cfg.sortBy;
+    out.push({ label: `Rank by: ${label} (reset to ${SORT_FIELDS[0].label})` });
+  }
+  return out;
+}
+
+/** One rule list without what doesn't apply in `target`. An OR group keeps
+ *  its alternatives that still have a condition; left with one, its
+ *  conditions become loose rules (the same AND) — unless it carries an
+ *  entry the form can't write loose (opaque), then it stays for the user to
+ *  fix; left with none, it goes. */
+function stripRules(rules: RuleEntry[], target: Market): RuleEntry[] {
+  const out: RuleEntry[] = [];
+  for (const r of rules) {
+    if (!isFilterGroup(r)) {
+      if (!entryConflicts(r, target)) out.push(r);
+      continue;
+    }
+    if (!r.options.some((opt) => opt.some((e) => entryConflicts(e, target)))) {
+      out.push(r);
+      continue;
+    }
+    const options = r.options
+      .map((opt) => opt.filter((e) => !entryConflicts(e, target)))
+      .filter((opt) => opt.length > 0);
+    if (options.length >= 2) out.push({ ...r, options });
+    else if (options.length === 1 && options[0].some(isOpaqueEntry)) out.push({ ...r, options });
+    else if (options.length === 1) out.push(...(options[0] as RuleEntry[]));
+  }
+  return out;
+}
+
+/** Switch the form to `target`, removing what `marketConflicts` lists. */
+export function applyMarket(cfg: BuilderConfig, target: Market): BuilderConfig {
+  return {
+    ...cfg,
+    market: target,
+    companySizes: target === 'CO' ? [] : cfg.companySizes,
+    sortBy: sortHiddenInMarket(cfg.sortBy, target) ? DEFAULT_CONFIG.sortBy : cfg.sortBy,
+    additionalRules: stripRules(cfg.additionalRules, target),
+    selectionFilters: stripRules(cfg.selectionFilters, target),
+    holdFilters: stripRules(cfg.holdFilters, target),
+  };
+}
+
+/** Where the form shows a backtest error of the linter (#428). */
+export type LintErrorSlot = RuleSectionKey | 'sortBy' | 'weighting' | 'trailingStopAtr' | 'form';
+
+/** Suffix of the `location` of a «no history in this market» violation
+ *  (backend `MARKET_HISTORY_TAG`, #424). */
+export const MARKET_HISTORY_TAG = '[market_history]';
+
+function lintSlot(location: string): LintErrorSlot {
+  if (location.startsWith('universe.sort_by')) return 'form';
+  if (location.startsWith('universe.')) return 'additionalRules';
+  if (location.startsWith('selection_filters.')) return 'selectionFilters';
+  if (location.startsWith('hold_filters.')) return 'holdFilters';
+  if (location.startsWith('selection.sort_by')) return 'sortBy';
+  if (location.startsWith('weighting.') || location.startsWith('layered.')) return 'weighting';
+  if (location.startsWith('rebalance.trailing_stop_atr')) return 'trailingStopAtr';
+  return 'form';
+}
+
+const lintFieldLabel = (v: string): string =>
+  FIELD_BY_KEY.get(v as ScreenerFieldKey)?.label ?? SORT_FIELDS.find((f) => f.k === v)?.label ?? v;
+
+/** A failed backtest's error (`GET /backtests/{id}` → `error`, the text of
+ *  the backend `PITLintError`: one `  - <location>: '<field>' (source
+ *  '<alias>') — <reason>` line per violation) → the messages by the form slot
+ *  they belong next to, or `null` when it carries no `[market_history]`
+ *  violation (any other failure keeps the results-view error). Lines of the
+ *  other lint rules that come along go to `form`. */
+export function marketHistoryErrors(
+  error: string | null | undefined,
+): Partial<Record<LintErrorSlot, string>> | null {
+  if (!error || !error.includes(MARKET_HISTORY_TAG)) return null;
+  const out: Partial<Record<LintErrorSlot, string>> = {};
+  let found = false;
+  for (const line of error.split('\n')) {
+    const m = line.match(/^\s*-\s+([^\s:]+):\s+(.*)$/);
+    if (!m) continue;
+    const [, location, rest] = m;
+    const parts = rest.match(/^'([^']*)'\s+\(source\s+'[^']*'\)\s+—\s+(.*)$/);
+    const msg = parts ? `${lintFieldLabel(parts[1])}: ${parts[2]}` : rest;
+    if (location.endsWith(MARKET_HISTORY_TAG)) found = true;
+    const slot = lintSlot(location);
+    out[slot] = out[slot] ? `${out[slot]}\n${msg}` : msg;
+  }
+  return found ? out : null;
+}
+
 export function cfgToSpec(cfg: BuilderConfig): StrategySpec {
   const universe = buildUniverse(cfg);
   const indexWeight = usesIndexWeight(cfg);
@@ -1197,7 +1415,8 @@ export function cfgToSpec(cfg: BuilderConfig): StrategySpec {
     general: {
       instrument_type: 'stocks',
       currency: 'USD',
-      benchmark: 'SPY',
+      // Derived from the market (#428), never chosen: SPY / ICOLCAP.CL.
+      benchmark: benchmarkFor(cfg.market),
       performance_metric: cfg.performanceMetric,
     },
     universe,
@@ -1407,6 +1626,7 @@ export function specToConfig(spec: StrategySpec, name: string): BuilderConfig {
     ...DEFAULT_CONFIG,
     name,
     performanceMetric: spec.general?.performance_metric ?? DEFAULT_CONFIG.performanceMetric,
+    market: specMarket(spec),
     universeSource: basketId ? 'basket' : 'filters',
     basketId,
     companySizes: (u.market_cap_category ?? []) as MarketCapBucket[],
