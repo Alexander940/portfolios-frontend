@@ -16,6 +16,7 @@ import {
   comparableFields,
   comparisonFieldDef,
   comparisonLeftFields,
+  fieldHiddenInMarket,
   FILTER_CATEGORIES,
   formatComparison,
   newComparisonId,
@@ -24,7 +25,7 @@ import {
   type FilterSection,
   type ScreenerFilterDef,
 } from '../mapping';
-import type { ComparisonOp, ComparisonRule } from '../types';
+import type { ComparisonOp, ComparisonRule, Market } from '../types';
 
 /** Accessible name of each operator (the visible text is the symbol). */
 const COMPARISON_OP_NAMES: Record<ComparisonOp, string> = {
@@ -51,21 +52,24 @@ interface Props {
   catalog: ComparisonFieldsState;
   onApply: (next: ComparisonRule) => void;
   onClose: () => void;
+  /** #428 — the strategy's market: fields without history there (the news
+   *  fields in Colombia) are not offered on either side. Default: US. */
+  market?: Market;
 }
 
 /** Fields the left side can take. With the catalog: the local numeric fields
  *  the backend lists. Without it (loading / unavailable): every local numeric
  *  range field — all of them are in the backend catalog, so a comparison
  *  against a number with any of them is valid. */
-function leftOptions(state: ComparisonFieldsState, section: FilterSection): ScreenerFilterDef[] {
+function leftOptions(state: ComparisonFieldsState, section: FilterSection, market: Market): ScreenerFilterDef[] {
   const base =
     state.status === 'ready' && state.catalog
       ? comparisonLeftFields(state.catalog)
       : SCREENER_FILTERS.filter((d) => !!comparisonFieldDef(d.key));
-  return base.filter((d) => sectionAllows(d, section));
+  return base.filter((d) => sectionAllows(d, section) && !fieldHiddenInMarket(d.key, market));
 }
 
-export function ComparisonModal({ initial, section, catalog, onApply, onClose }: Props) {
+export function ComparisonModal({ initial, section, catalog, onApply, onClose, market = 'US' }: Props) {
   const ready = catalog.status === 'ready' && catalog.catalog !== null;
   const [left, setLeft] = useState<string>(initial?.left ?? '');
   const [op, setOp] = useState<ComparisonOp>(initial?.op ?? 'gt');
@@ -96,7 +100,8 @@ export function ComparisonModal({ initial, section, catalog, onApply, onClose }:
     requestAnimationFrame(() => requestAnimationFrame(() => el.focus()));
   }, []);
 
-  const lefts = leftOptions(catalog, section);
+  const lefts = leftOptions(catalog, section, market);
+  const shown = (fields: string[]) => fields.filter((f) => !fieldHiddenInMarket(f, market));
   // A stored left field the list doesn't offer (e.g. not listed by the
   // catalog) is still shown so the select reflects the comparison.
   const leftDef = comparisonFieldDef(left);
@@ -109,7 +114,7 @@ export function ComparisonModal({ initial, section, catalog, onApply, onClose }:
   const comparable: string[] =
     ready && catalog.catalog
       ? left
-        ? comparableFields(catalog.catalog, left)
+        ? shown(comparableFields(catalog.catalog, left))
         : []
       : initialRight && left === initial?.left
         ? [initialRight]
@@ -126,7 +131,7 @@ export function ComparisonModal({ initial, section, catalog, onApply, onClose }:
   const changeLeft = (next: string) => {
     setLeft(next);
     const nextComparable =
-      ready && catalog.catalog ? comparableFields(catalog.catalog, next) : next === initial?.left && initialRight ? [initialRight] : [];
+      ready && catalog.catalog ? shown(comparableFields(catalog.catalog, next)) : next === initial?.left && initialRight ? [initialRight] : [];
     // (d) keep the right field while it stays in the group; otherwise clear it.
     if (rightField && !nextComparable.includes(rightField)) setRightField('');
     if (mode === 'field' && nextComparable.length === 0) setMode('value');

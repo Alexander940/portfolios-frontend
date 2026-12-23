@@ -15,6 +15,8 @@ import {
   cfgToSpec,
   DEFAULT_CONFIG,
   type DisplayResult,
+  type LintErrorSlot,
+  marketHistoryErrors,
   mergeSpecPreserving,
   normalizeCfg,
   sparkFromResult,
@@ -142,6 +144,11 @@ export function StrategyBuilder() {
   const [specRejected, setSpecRejected] = useState<
     Partial<Record<RuleSectionKey | 'form', string>> | undefined
   >(undefined);
+  // A backtest the linter rejected for fields with no history in the market
+  // (#428, `[market_history]`): back to the form, each reason next to its field.
+  const [lintRejected, setLintRejected] = useState<
+    Partial<Record<LintErrorSlot, string>> | undefined
+  >(undefined);
   const [status, setStatus] = useState<RunStatus>('idle');
   const [result, setResult] = useState<DisplayResult | null>(null);
   const [activeName, setActiveName] = useState('');
@@ -205,6 +212,7 @@ export function StrategyBuilder() {
       const keepLocal =
         !opts.existingId || useStrategyStore.getState().openAccess.permission === 'owner';
       setSpecRejected(undefined);
+      setLintRejected(undefined);
       try {
         // Preserve live-only filters: merge the form output over the original
         // server spec when editing a persisted strategy.
@@ -236,11 +244,23 @@ export function StrategyBuilder() {
             : await pollBacktest(submit.job_id);
 
         if (final.status !== 'done' || !final.result) {
-          setStatus('error');
-          setErrorMsg(final.error ?? 'Backtest failed');
           if (keepLocal) {
             upsert({ id: strategyId, name: cfg.name, status: 'draft', cfg, spec, updated: Date.now() });
           }
+          const history = marketHistoryErrors(final.error);
+          if (history) {
+            // The strategy IS saved (the linter runs in the job): reopen it —
+            // same id, so the next run updates it — with the reasons next to
+            // the fields they point at (#428).
+            setLintRejected(history);
+            setEditing({ id: strategyId, cfg: rawCfg, baseSpec: spec });
+            setEditKey((k) => k + 1);
+            setStatus('idle');
+            setView('build');
+            return;
+          }
+          setStatus('error');
+          setErrorMsg(final.error ?? 'Backtest failed');
           return;
         }
         const display = adaptResult(final.result, final.warnings);
@@ -290,6 +310,7 @@ export function StrategyBuilder() {
 
   const goNew = () => {
     setSpecRejected(undefined);
+    setLintRejected(undefined);
     setOpenAccess(OWNER_ACCESS);
     setActionError(null);
     setEditing({ id: null, cfg: { ...DEFAULT_CONFIG } });
@@ -298,6 +319,7 @@ export function StrategyBuilder() {
   };
   const goEdit = (s: SavedStrategy) => {
     setSpecRejected(undefined);
+    setLintRejected(undefined);
     // Own list = the caller's strategies (local drafts + `GET /strategies`).
     setOpenAccess(OWNER_ACCESS);
     setActionError(null);
@@ -307,6 +329,7 @@ export function StrategyBuilder() {
   };
   const editFromResults = () => {
     setSpecRejected(undefined);
+    setLintRejected(undefined);
     // Keep the persisted identity: editing from results must update the SAME
     // strategy on the next run, not create a duplicate (id: null did that).
     setEditing({
@@ -376,6 +399,7 @@ export function StrategyBuilder() {
       ownerEmail: d.owner_email ?? fallbackOwnerEmail,
     });
     setActionError(null);
+    setLintRejected(undefined);
     setEditing({ id: d.strategy_id, cfg: specToConfig(d.spec, d.name), baseSpec: d.spec });
     setEditKey((k) => k + 1);
     setView('build');
@@ -599,6 +623,7 @@ export function StrategyBuilder() {
           readOnly={!canEdit}
           strategyId={persistedId}
           serverErrors={specRejected}
+          lintErrors={lintRejected}
           onCancel={() => setView('list')}
           // Local drafts only for the caller's own strategies (#349).
           onSave={isOwner ? saveDraft : undefined}
