@@ -15,6 +15,7 @@ import {
   SCREENER_FILTERS,
   SECTORS_LIST,
   sectionAllows,
+  fieldHiddenInMarket,
   type FilterSection,
   type ScreenerFilterDef,
 } from '../mapping';
@@ -24,6 +25,7 @@ import type {
   FilterGroup,
   FilterOption,
   FundamentalFilter,
+  Market,
   OpaqueEntry,
   RuleEntry,
   ScreenerFieldKey,
@@ -49,6 +51,10 @@ interface Props {
   /** Loose COMPARISON ids differing from the reference screen (#388, the
    *  comparison counterpart of `differs` — `holdComparisonDiffIds`). */
   differsComparisons?: ReadonlySet<string>;
+  /** #428 — the strategy's market: fields without history there (in
+   *  Colombia the news filters and the company size) are not offered. Rules
+   *  already present still show, so nothing is dropped silently. Default: US. */
+  market?: Market;
 }
 
 /** Which single field the modal is editing/adding. `loose` is a top-level
@@ -113,6 +119,7 @@ export function FundamentalFilterGroup({
   emptyHint,
   differs,
   differsComparisons,
+  market = 'US',
 }: Props) {
   // Which alternative the modal is editing (null = closed). Local to this group.
   const [editing, setEditing] = useState<EditTarget | null>(null);
@@ -139,12 +146,14 @@ export function FundamentalFilterGroup({
   // independent mini-screen, so it stays offered here (see
   // `findDuplicateRuleKeys` in mapping.ts for the full reasoning).
   const available = SCREENER_FILTERS.filter(
-    (f) => !looseKeys.has(f.key) && sectionAllows(f, section),
+    (f) => !looseKeys.has(f.key) && sectionAllows(f, section) && !fieldHiddenInMarket(f.key, market),
   );
   // Every catalog field for this section — offered when adding an alternative
   // to an existing OR group, unrestricted by what's already used (a group MAY
   // reuse a field across its own alternatives, e.g. "PE < 10 OR PE > 50").
-  const allForSection = SCREENER_FILTERS.filter((f) => sectionAllows(f, section));
+  const allForSection = SCREENER_FILTERS.filter(
+    (f) => sectionAllows(f, section) && !fieldHiddenInMarket(f.key, market),
+  );
 
   const setEntryAt = (index: number, next: RuleEntry | null) => {
     const copy = rules.slice();
@@ -590,6 +599,7 @@ export function FundamentalFilterGroup({
         <ComparisonModal
           initial={cmpInitial}
           section={section}
+          market={market}
           catalog={comparisonCatalog}
           onApply={applyComparison}
           onClose={() => setCmpEditing(null)}

@@ -1,24 +1,32 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { Button, Modal } from '@/components/ui';
+
 import { useBaskets } from '../hooks/useBaskets';
 import { useComparisonFields } from '../hooks/useComparisonFields';
 import { useBasketResolveError } from '../hooks/useResolveSectors';
 import { Icon } from '../icons';
 import {
+  applyMarket,
   buildUniverse,
   CADENCE_OPTIONS,
   holdComparisonDiffIds,
   holdFilterDiffKeys,
   holdRulesFromUniverse,
   LAYER3_OPTIONS,
+  type LintErrorSlot,
   MARKET_CAP_BUCKETS,
+  MARKET_OPTIONS,
+  type MarketConflict,
+  marketConflicts,
   PERFORMANCE_METRICS,
   REBALANCE_ON_OPTIONS,
   ruleListError,
   SORT_FIELDS,
+  sortHiddenInMarket,
 } from '../mapping';
-import type { BuilderConfig, RuleSectionKey } from '../types';
+import type { BuilderConfig, Market, RuleSectionKey } from '../types';
 import { ExclusionPicker } from './ExclusionPicker';
 import { FundamentalFilterGroup } from './FundamentalFilterGroup';
 import { NumField, Section, ToggleRow, Tip } from './formBits';
@@ -48,6 +56,10 @@ interface Props {
    *  points at (`form` = no section could be told). Each message shows next
    *  to its section until that section is edited. */
   serverErrors?: Partial<Record<RuleSectionKey | 'form', string>>;
+  /** A backtest the linter rejected for fields with no history in the
+   *  strategy's market (#428, `[market_history]`), by the form slot each
+   *  message belongs next to. Cleared slot by slot as the user edits it. */
+  lintErrors?: Partial<Record<LintErrorSlot, string>>;
 }
 
 export function BuilderForm({
@@ -61,13 +73,25 @@ export function BuilderForm({
   onRun,
   strategyId = null,
   serverErrors,
+  lintErrors,
 }: Props) {
   const [cfg, setCfg] = useState<BuilderConfig>(initialCfg);
+  // Backtest lint errors of the last run (#428): cleared slot by slot as the
+  // user edits what they point at (all of them on a market or window change).
+  const [lintErr, setLintErr] = useState(lintErrors ?? {});
+  const clearLint = (...slots: LintErrorSlot[]) =>
+    setLintErr((r) => {
+      if (!slots.some((k) => r[k])) return r;
+      const next = { ...r };
+      for (const k of slots) delete next[k];
+      return next;
+    });
   // Backend 422s of the last save (#388): cleared section by section as the
   // user edits the rules they point at.
   const [rejected, setRejected] = useState(serverErrors ?? {});
   const editRules = (key: RuleSectionKey, rules: BuilderConfig[RuleSectionKey]) => {
     setCfg((c) => ({ ...c, [key]: rules }));
+    clearLint(key);
     if (rejected[key]) {
       setRejected((r) => {
         const next = { ...r };
@@ -109,6 +133,31 @@ export function BuilderForm({
       set({ universeSource: src });
     }
   };
+  // #428 — the market. A switch that would lose filters (no history in
+  // Colombia, a country/exchange of the other market) asks first.
+  const isCo = cfg.market === 'CO';
+  const marketOpt = MARKET_OPTIONS.find((o) => o.k === cfg.market) ?? MARKET_OPTIONS[0];
+  const [pendingMarket, setPendingMarket] = useState<{ target: Market; conflicts: MarketConflict[] } | null>(null);
+  const switchMarket = (target: Market) => {
+    if (target === cfg.market) return;
+    const conflicts = marketConflicts(cfg, target);
+    if (conflicts.length) {
+      setPendingMarket({ target, conflicts });
+      return;
+    }
+    setCfg((c) => applyMarket(c, target));
+    setLintErr({});
+  };
+  const confirmMarket = () => {
+    if (!pendingMarket) return;
+    const { target } = pendingMarket;
+    setCfg((c) => applyMarket(c, target));
+    setLintErr({});
+    setPendingMarket(null);
+  };
+  // «Rank by» options: the market's ones, plus the current value if a loaded
+  // strategy uses a hidden one (the select must show what is saved).
+  const sortOptions = SORT_FIELDS.filter((f) => !sortHiddenInMarket(f.k, cfg.market) || f.k === cfg.sortBy);
   const toggleSection = (n: number) => setOpen((o) => ({ ...o, [n]: !o[n] }));
   // #310 — «Hold conditions» subpanel: collapsed unless the strategy already
   // carries some, so a form without them looks exactly as before.
@@ -205,6 +254,13 @@ export function BuilderForm({
           prop through each one (#349). */}
       <fieldset className="sb-form" disabled={readOnly} data-testid="sb-form">
         <ServerError text={rejected.form} />
+        {Object.keys(lintErr).length > 0 && (
+          <div className="sb-field-error sb-server-error" role="alert" data-testid="sb-lint-banner">
+            <Icon name="warn" size={11} /> The backtest was rejected: some fields have no history in the{' '}
+            {isCo ? 'Colombian' : 'US'} market for this window. Each reason is shown next to its field.
+          </div>
+        )}
+        <LintError slot="form" text={lintErr.form} />
         {preservedFilters && preservedFilters.length > 0 && (
           <div className="sb-preserved-note">
             <Icon name="warn" size={13} />
@@ -227,7 +283,7 @@ export function BuilderForm({
           <div className="sb-grid-3" style={{ marginTop: 14 }}>
             <div className="sb-field" style={{ marginTop: 0 }}>
               <div className="sb-field-label">
-                Currency <Tip text="Locked to USD — the strategy invests in US equities only for now." />
+                Currency <Tip text="Locked to USD — the only reporting currency wired right now." />
               </div>
               <div className="sb-select-wrap">
                 <select className="sb-select" value="USD" disabled>
@@ -255,13 +311,14 @@ export function BuilderForm({
                 </select>
               </div>
             </div>
-            <div className="sb-field" style={{ marginTop: 0 }}>
+            <div className="sb-field" style={{ marginTop: 0 }} data-testid="sb-benchmark">
               <div className="sb-field-label">
-                Benchmark <Tip text="Locked to the S&P 500 (SPY) — the only benchmark wired right now." />
+                Benchmark{' '}
+                <Tip text="Set by the market (Section 2): the S&P 500 (SPY) for the US, the MSCI COLCAP (ICOLCAP) for Colombia." />
               </div>
               <div className="sb-select-wrap">
-                <select className="sb-select" value="SPY" disabled>
-                  <option value="SPY">S&amp;P 500</option>
+                <select className="sb-select" value={marketOpt.benchmark} disabled data-testid="sb-benchmark-select">
+                  <option value={marketOpt.benchmark}>{marketOpt.benchmark === 'SPY' ? 'S&P 500' : marketOpt.benchmarkLabel}</option>
                 </select>
               </div>
             </div>
@@ -275,12 +332,44 @@ export function BuilderForm({
           sub={
             isBasket
               ? 'Basket, sector, exclusions, additional rules'
-              : 'Instrument, country, size, sector, exclusions, additional rules'
+              : isCo
+                ? 'Instrument, country, sector, exclusions, additional rules'
+                : 'Instrument, country, size, sector, exclusions, additional rules'
           }
           open={open[2]}
           onToggle={() => toggleSection(2)}
         >
-          <div className="sb-field sb-source-field" style={{ marginTop: 14 }}>
+          <div className="sb-field sb-source-field" style={{ marginTop: 14 }} data-testid="sb-market-field">
+            <div className="sb-field-label">
+              Market{' '}
+              <Tip text="A strategy invests in one market: the US or Colombia. The market sets the universe's country and the benchmark. Colombia has no company-size or news history, so those filters are not offered there." />
+            </div>
+            <div className="sb-source-radios" role="radiogroup" aria-label="Market">
+              {MARKET_OPTIONS.map((o) => (
+                <label key={o.k} className={`sb-source-opt ${cfg.market === o.k ? 'active' : ''}`}>
+                  <input
+                    type="radio"
+                    name="sb-market"
+                    value={o.k}
+                    checked={cfg.market === o.k}
+                    onChange={() => switchMarket(o.k)}
+                    data-testid={`sb-market-${o.k}`}
+                  />
+                  {o.label}
+                </label>
+              ))}
+            </div>
+            {isBasket && (
+              <div className="sb-basket-note" data-testid="sb-market-basket-note">
+                <Icon name="info" size={13} />
+                <span>
+                  With a basket only the benchmark follows the market — pick a basket of{' '}
+                  {isCo ? 'Colombian' : 'US'} stocks.
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="sb-field sb-source-field">
             <div className="sb-field-label">
               Universe source{' '}
               <Tip text="Filters: the US universe narrowed by company size and rules (as before). Basket: a saved list or an index defines the base universe; exclusions and additional rules still apply on top." />
@@ -388,16 +477,17 @@ export function BuilderForm({
             </div>
             <div className="sb-field" style={{ marginTop: 0 }} data-testid="sb-country-locked">
               <div className="sb-field-label">
-                Country <Tip text="Locked to the US — the only market wired right now." />
+                Country <Tip text="Set by the market above." />
               </div>
               <div className="sb-select-wrap">
-                <select className="sb-select" value="US" disabled>
-                  <option value="US">United States</option>
+                <select className="sb-select" value={marketOpt.k} disabled>
+                  <option value={marketOpt.k}>{marketOpt.country}</option>
                 </select>
               </div>
             </div>
           </div>
-          <div className="sb-field">
+          {!isCo && (
+          <div className="sb-field" data-testid="sb-company-size">
             <div className="sb-field-label">
               Company size <Tip text="Filter by market-cap bucket (point-in-time). Leave all off for any size." />
             </div>
@@ -424,6 +514,7 @@ export function BuilderForm({
               })}
             </div>
           </div>
+          )}
           </>
           )}
           <div style={{ marginTop: 14 }}>
@@ -436,6 +527,7 @@ export function BuilderForm({
             </div>
             <FundamentalFilterGroup
               section="universe"
+              market={cfg.market}
               rules={cfg.additionalRules}
               onChange={(v) => editRules('additionalRules', v)}
               emptyHint="No universe filters yet — pick a field to add one."
@@ -446,6 +538,7 @@ export function BuilderForm({
               </div>
             )}
             <ServerError text={rejected.additionalRules} />
+            <LintError slot="additionalRules" text={lintErr.additionalRules} />
           </div>
         </Section>
 
@@ -469,6 +562,7 @@ export function BuilderForm({
           </div>
           <FundamentalFilterGroup
             section="selection"
+            market={cfg.market}
             rules={cfg.selectionFilters}
             onChange={(v) => editRules('selectionFilters', v)}
             emptyHint="No selection filters yet — pick a field to add one."
@@ -479,6 +573,7 @@ export function BuilderForm({
             </div>
           )}
           <ServerError text={rejected.selectionFilters} />
+          <LintError slot="selectionFilters" text={lintErr.selectionFilters} />
         </Section>
 
         {/* 4. Ranking */}
@@ -508,15 +603,19 @@ export function BuilderForm({
                 <select
                   className="sb-select"
                   value={cfg.sortBy}
-                  onChange={(e) => set({ sortBy: e.target.value })}
+                  onChange={(e) => {
+                    set({ sortBy: e.target.value });
+                    clearLint('sortBy');
+                  }}
                 >
-                  {SORT_FIELDS.map((f) => (
+                  {sortOptions.map((f) => (
                     <option key={f.k} value={f.k}>
                       {f.label}
                     </option>
                   ))}
                 </select>
               </div>
+              <LintError slot="sortBy" text={lintErr.sortBy} />
             </div>
             <div className="sb-field" style={{ marginTop: 0 }}>
               <div className="sb-field-label">
@@ -567,6 +666,7 @@ export function BuilderForm({
                 value={indexWeight ? 'basket_weight' : 'layered'}
                 onChange={(e) => {
                   setWeightReset(false);
+                  clearLint('weighting');
                   set({ weight: e.target.value === 'basket_weight' ? 'basket_weight' : 'equal' });
                 }}
               >
@@ -589,6 +689,7 @@ export function BuilderForm({
                 </span>
               </div>
             )}
+            <LintError slot="weighting" text={lintErr.weighting} />
           </div>
           {indexWeight ? (
             <div className="sb-universe-result" data-testid="sb-index-weight-note">
@@ -611,7 +712,10 @@ export function BuilderForm({
               layer3Gamma={cfg.layer3Gamma}
               sectorDeltas={cfg.sectorDeltas}
               sectorCaps={cfg.sectorCaps}
-              onChange={set}
+              onChange={(patch) => {
+                clearLint('weighting');
+                set(patch);
+              }}
               strategyId={strategyId}
             />
           )}
@@ -673,7 +777,15 @@ export function BuilderForm({
           <div className="sb-grid-2" style={{ marginTop: 14 }}>
             <div className="sb-field" style={{ marginTop: 0 }}>
               <div className="sb-field-label">Start date</div>
-              <input type="date" className="sb-input mono" value={cfg.startDate} onChange={(e) => set({ startDate: e.target.value })} />
+              <input
+                type="date"
+                className="sb-input mono"
+                value={cfg.startDate}
+                onChange={(e) => {
+                  set({ startDate: e.target.value });
+                  setLintErr({});
+                }}
+              />
             </div>
             <div className="sb-field" style={{ marginTop: 0 }}>
               <div className="sb-field-label">End date</div>
@@ -853,6 +965,7 @@ export function BuilderForm({
                 </div>
                 <FundamentalFilterGroup
                   section="hold"
+                  market={cfg.market}
                   rules={cfg.holdFilters}
                   onChange={(v) => editRules('holdFilters', v)}
                   differs={holdDiffers}
@@ -865,6 +978,7 @@ export function BuilderForm({
                   </div>
                 )}
                 <ServerError text={rejected.holdFilters} />
+                <LintError slot="holdFilters" text={lintErr.holdFilters} />
               </div>
             )}
           </div>
@@ -947,13 +1061,17 @@ export function BuilderForm({
               label="Trailing stop (ATR)"
               tip="A stop that follows the price up and never comes back down: it sits this many ATRs below the highest close since entry. The ATR is read as of the simulated date, never a later one."
               value={cfg.trailingStopAtr}
-              onChange={(v) => set({ trailingStopAtr: v })}
+              onChange={(v) => {
+                set({ trailingStopAtr: v });
+                clearLint('trailingStopAtr');
+              }}
               min={0}
               step={0.5}
               suffix="× ATR"
               hint="Empty = no trailing stop"
               error={errors.trailingStopAtr}
             />
+            <LintError slot="trailingStopAtr" text={lintErr.trailingStopAtr} />
             <NumField
               label="Exit on dead price feed"
               tip="Sell a holding whose price feed has not moved for this many days — a renamed ticker, a delisting not yet flagged, a frozen provider. Applies to live trackers; a backtest keeps delisted names on purpose, otherwise it would be measuring only today's survivors."
@@ -968,6 +1086,39 @@ export function BuilderForm({
           </div>
         </Section>
       </fieldset>
+
+      {pendingMarket && (
+        <Modal
+          isOpen
+          onClose={() => setPendingMarket(null)}
+          title={`Switch to ${MARKET_OPTIONS.find((o) => o.k === pendingMarket.target)?.label ?? pendingMarket.target}?`}
+          description="These settings don't apply in that market and will be removed:"
+          size="md"
+        >
+          <div data-testid="sb-market-dialog">
+            <ul className="sb-warnings-list" data-testid="sb-market-conflicts">
+              {pendingMarket.conflicts.map((c, i) => (
+                <li key={i} data-testid="sb-market-conflict">
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+            <div className="sb-cmp-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPendingMarket(null)}
+                data-testid="sb-market-cancel"
+              >
+                Cancel
+              </Button>
+              <Button type="button" onClick={confirmMarket} data-testid="sb-market-confirm">
+                Remove and switch
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {/* SUMMARY */}
       <div className="sb-summary">
@@ -1061,6 +1212,22 @@ export function BuilderForm({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** A backtest lint error shown next to the field it points at (#428). The
+ *  backend's reasons are shown as they come, one per line. */
+function LintError({ slot, text }: { slot: LintErrorSlot; text?: string }) {
+  if (!text) return null;
+  return (
+    <div
+      className="sb-field-error sb-server-error"
+      role="alert"
+      data-testid={`sb-lint-error-${slot}`}
+      style={{ whiteSpace: 'pre-line', alignItems: 'flex-start' }}
+    >
+      <Icon name="warn" size={11} /> <span>{text}</span>
     </div>
   );
 }
