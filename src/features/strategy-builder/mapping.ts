@@ -23,6 +23,7 @@ import {
   type Layer3Method,
   type LayeredWeightingSpec,
   type Benchmark,
+  type Currency,
   type Market,
   type MarketCapBucket,
   type OrGroupSpec,
@@ -1000,6 +1001,9 @@ export function buildUniverse(cfg: BuilderConfig): UniverseSpec {
   // value never emitted, even if a draft still carries one.
   const market: Market = cfg.market === 'CO' ? 'CO' : 'US';
   const universe: UniverseSpec = { country: [market] };
+  // Colombia = shares of the BVC only: `country` alone would let in the New
+  // York ADRs (quoted in dollars), and a book in pesos requires the exchange.
+  if (market === 'CO') universe.exchange = ['BVC'];
   if (market === 'US' && cfg.companySizes.length) universe.market_cap_category = cfg.companySizes;
   if (cfg.excluded.length) universe.exclude = cfg.excluded.map((e) => e.symbolId);
   addRuleEntries(universe, cfg.additionalRules, 'universe');
@@ -1195,6 +1199,12 @@ export const MARKET_OPTIONS: { k: Market; label: string; country: string; benchm
   { k: 'US', label: 'United States', country: 'United States', benchmark: 'SPY', benchmarkLabel: 'S&P 500 (SPY)' },
   { k: 'CO', label: 'Colombia', country: 'Colombia', benchmark: 'ICOLCAP.CL', benchmarkLabel: 'MSCI COLCAP (ICOLCAP)' },
 ];
+
+/** The currency the book of a `market` strategy is simulated in: pesos for
+ *  Colombia, dollars otherwise. */
+export function currencyFor(market: Market | undefined): Currency {
+  return market === 'CO' ? 'COP' : 'USD';
+}
 
 /** The benchmark the spec carries for `market` (anything but 'CO' is the US). */
 export function benchmarkFor(market: Market | undefined): Benchmark {
@@ -1414,8 +1424,9 @@ export function cfgToSpec(cfg: BuilderConfig): StrategySpec {
   return {
     general: {
       instrument_type: 'stocks',
-      currency: 'USD',
-      // Derived from the market (#428), never chosen: SPY / ICOLCAP.CL.
+      // Both derived from the market (#428), never chosen: USD + SPY, or a
+      // book in pesos + ICOLCAP.CL.
+      currency: currencyFor(cfg.market),
       benchmark: benchmarkFor(cfg.market),
       performance_metric: cfg.performanceMetric,
     },
@@ -1611,7 +1622,12 @@ export function specToConfig(spec: StrategySpec, name: string): BuilderConfig {
   // Universe fundamentals → "Additional rules" (where they have always lived): a
   // server/legacy strategy's universe filters constrain the universe, so they
   // surface in the universe section, not the post-universe selection phase.
-  const additionalRules = screenToRuleEntries(ufields, 'universe');
+  // A Colombian universe carries `exchange: ['BVC']` from the market picker
+  // (never a rule of the form): it is not surfaced as an additional rule.
+  const coMarket = specMarket(spec) === 'CO';
+  const additionalRules = screenToRuleEntries(ufields, 'universe').filter(
+    (r) => !(coMarket && 'key' in r && r.key === 'exchange'),
+  );
   // spec.selection_filters → "Selection rules" (the post-universe phase).
   const sf = (spec.selection_filters ?? {}) as Record<string, unknown>;
   const selectionFilters = screenToRuleEntries(sf, 'selection');
@@ -1734,6 +1750,8 @@ export interface DisplayResult {
     benchmarkValue: number | null;
   }[];
   initialCash: number;
+  /** Currency of the book ('USD' | 'COP'); dollars when the backend sends none. */
+  currency: string;
   fills: BacktestResultOut['trades'];
   /** Non-fatal run warnings (`BacktestStatusResponse.warnings`, #292/#296) —
    *  always an array (empty for legacy results that carry none). */
@@ -1784,6 +1802,7 @@ export function adaptResult(r: BacktestResultOut, warnings?: string[] | null): D
           : null,
     })),
     initialCash: r.initial_cash,
+    currency: r.currency || 'USD',
     fills: sortFills(r.trades),
     warnings: Array.isArray(warnings) ? warnings.filter((w) => typeof w === 'string' && w !== '') : [],
   };

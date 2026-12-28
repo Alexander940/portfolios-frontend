@@ -270,21 +270,39 @@ run('T1 Colombian spec', () => {
   const spec = M.cfgToSpec(co({ companySizes: ['large'], additionalRules: [rng('rating', 1, '')] }));
   eq('T1 country CO', spec.universe.country, ['CO']);
   eq('T1 benchmark ICOLCAP.CL', spec.general.benchmark, 'ICOLCAP.CL');
-  eq('T1 currency stays USD', spec.general.currency, 'USD');
+  // The book of a Colombian strategy is simulated in pesos, over BVC shares
+  // only (`country` alone would let in the New York ADRs, quoted in dollars).
+  eq('T1 currency is COP', spec.general.currency, 'COP');
+  eq('T1 exchange BVC', spec.universe.exchange, ['BVC']);
   ok('T1 no market_cap_category', !('market_cap_category' in spec.universe));
-  eq('T1 universe key order', Object.keys(spec.universe), ['country', 'rating']);
-  // Same shape as a US spec: only country + benchmark differ.
+  eq('T1 universe key order', Object.keys(spec.universe), ['country', 'exchange', 'rating']);
+  // Same shape as a US spec: only country + exchange + currency + benchmark differ.
   const us = M.cfgToSpec(cfgOf({ additionalRules: [rng('rating', 1, '')] }));
-  const strip = (s: StrategySpec) =>
-    JSON.stringify({ ...s, general: { ...s.general, benchmark: '-' }, universe: { ...s.universe, country: ['-'] } });
+  eq('T1 US currency stays USD', us.general.currency, 'USD');
+  ok('T1 US has no exchange', !('exchange' in us.universe));
+  const strip = (s: StrategySpec) => {
+    const universe = { ...(s.universe as Record<string, unknown>) };
+    delete universe.exchange;
+    return JSON.stringify({
+      ...s,
+      general: { ...s.general, benchmark: '-', currency: '-' },
+      universe: { ...universe, country: ['-'] },
+    });
+  };
   eq('T1 otherwise identical to the US spec', strip(spec), strip(us));
   // Basket + CO: no country (the basket defines it), benchmark from the market.
   const b = M.cfgToSpec(co({ universeSource: 'basket', basketId: 'bkt-co' }));
   eq('T1 basket universe', b.universe, { basket_id: 'bkt-co' });
   eq('T1 basket benchmark', b.general.benchmark, 'ICOLCAP.CL');
   eq('T1 benchmarkFor', [X.benchmarkFor?.('US'), X.benchmarkFor?.('CO')], ['SPY', 'ICOLCAP.CL']);
-  // «Copy from universe» brings the Colombian country across.
-  eq('T1 hold copy country CO', M.holdRulesFromUniverse(co({})), [multi('country', ['CO'])]);
+  // «Copy from universe» brings the Colombian country and exchange across.
+  eq('T1 hold copy country CO', M.holdRulesFromUniverse(co({})), [
+    multi('exchange', ['BVC']),
+    multi('country', ['CO']),
+  ]);
+  // The fixed exchange never shows up as an additional rule of the form.
+  eq('T1 exchange is not a form rule', M.specToConfig(spec, 'x').additionalRules, [rng('rating', 1, '')]);
+  eq('T1 currencyFor', [X.currencyFor?.('US'), X.currencyFor?.('CO')], ['USD', 'COP']);
 });
 
 // ----------------------------------------------------------------------- T3 --
@@ -321,7 +339,14 @@ run('T3 round trips', () => {
     eq(`T3 ${name}: benchmark`, r1.general.benchmark, market === 'CO' ? 'ICOLCAP.CL' : 'SPY');
     if (!s.universe.basket_id) eq(`T3 ${name}: country`, r1.universe.country, [market]);
   }
-  eq('T3 CO: universe as stored', roundTrip(coSpec).universe, { country: ['CO'], rating: { min: 1 } });
+  // A Colombian spec saved before the peso book (dollars, country only) comes
+  // back as pesos + BVC the next time it is saved.
+  eq('T3 CO: universe gains the BVC exchange', roundTrip(coSpec).universe, {
+    country: ['CO'],
+    exchange: ['BVC'],
+    rating: { min: 1 },
+  });
+  eq('T3 CO: currency becomes COP', roundTrip(coSpec).general.currency, 'COP');
   eq('T3 BVC: exchange kept', roundTrip(bvcSpec).universe, { country: ['CO'], exchange: ['BVC'] });
   // Mixed exchange (BVC + NYSE) is US for the backend (`_filter_market`).
   eq('T3 mixed exchange is US', marketOfCfg(storedSpec({ exchange: ['BVC', 'NYSE'] })), 'US');

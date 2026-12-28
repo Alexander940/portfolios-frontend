@@ -18,6 +18,7 @@ import {
   type LintErrorSlot,
   MARKET_CAP_BUCKETS,
   MARKET_OPTIONS,
+  currencyFor,
   type MarketConflict,
   marketConflicts,
   PERFORMANCE_METRICS,
@@ -283,11 +284,17 @@ export function BuilderForm({
           <div className="sb-grid-3" style={{ marginTop: 14 }}>
             <div className="sb-field" style={{ marginTop: 0 }}>
               <div className="sb-field-label">
-                Currency <Tip text="Locked to USD — the only reporting currency wired right now." />
+                Currency{' '}
+                <Tip text="Set by the market: US strategies are simulated in dollars, Colombian ones in pesos (BVC shares only, no exchange rate applied)." />
               </div>
               <div className="sb-select-wrap">
-                <select className="sb-select" value="USD" disabled>
-                  <option value="USD">USD</option>
+                <select
+                  className="sb-select"
+                  value={currencyFor(cfg.market)}
+                  disabled
+                  data-testid="sb-currency"
+                >
+                  <option value={currencyFor(cfg.market)}>{currencyFor(cfg.market)}</option>
                 </select>
               </div>
             </div>

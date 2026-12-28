@@ -33,7 +33,7 @@ export type Cadence = 'weekly' | 'monthly' | 'quarterly' | 'semiannual' | 'annua
  *  behavior byte-identically, so it is the value omitted from a serialized spec
  *  (see RebalanceSpec.on). */
 export type RebalanceOn = 'period_start' | 'period_end';
-export type Currency = 'USD';
+export type Currency = 'USD' | 'COP';
 /** #428: the benchmark is derived from the market, never chosen — SPY for the
  *  US, ICOLCAP.CL (iShares MSCI COLCAP) for Colombia. The backend rejects a
  *  benchmark of the other market (`benchmark_market_error`). */
@@ -877,6 +877,10 @@ export interface BacktestResultOut {
   coverage_pct: number;
   fill_convention: string;
   initial_cash: number;
+  /** Currency of every amount of the result (capital, curve, cash, prices,
+   *  costs): 'USD', or 'COP' for a book simulated in pesos. Absent on an older
+   *  backend (= dollars). */
+  currency?: string;
   window_start: string;
   window_end: string;
   equity: EquityPoint[];

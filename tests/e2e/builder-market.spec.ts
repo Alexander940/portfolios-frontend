@@ -214,13 +214,17 @@ test.describe('Builder — mercado EE. UU. / Colombia (#428)', () => {
     await seedAuth(page);
     const { calls } = await mockApi(page);
     await openNew(page, 'E2E 428 E2');
+    await expect(page.getByTestId('sb-currency')).toHaveValue('USD');
     await page.getByTestId('sb-market-CO').check();
+    // The book of a Colombian strategy is simulated in pesos…
+    await expect(page.getByTestId('sb-currency')).toHaveValue('COP');
     await page.getByRole('button', { name: /Save & backtest/ }).click();
     await expect.poll(() => savedSpec(calls, 'POST')).toBeTruthy();
     const spec = savedSpec(calls, 'POST')!;
-    expect(spec.universe).toEqual({ country: ['CO'] });
+    // …over BVC shares only (`country` alone would let in the New York ADRs).
+    expect(spec.universe).toEqual({ country: ['CO'], exchange: ['BVC'] });
     expect((spec.general as Record<string, unknown>).benchmark).toBe('ICOLCAP.CL');
-    expect((spec.general as Record<string, unknown>).currency).toBe('USD');
+    expect((spec.general as Record<string, unknown>).currency).toBe('COP');
   });
 
   test('E3 — Colombia con un tamaño de compañía elegido pide confirmar; cancelar no cambia nada', async ({ page }) => {
@@ -250,7 +254,7 @@ test.describe('Builder — mercado EE. UU. / Colombia (#428)', () => {
     await expect(page.getByTestId('sb-company-size')).toHaveCount(0);
     await page.getByRole('button', { name: /Save & backtest/ }).click();
     await expect.poll(() => savedSpec(calls, 'POST')).toBeTruthy();
-    expect(savedSpec(calls, 'POST')!.universe).toEqual({ country: ['CO'] });
+    expect(savedSpec(calls, 'POST')!.universe).toEqual({ country: ['CO'], exchange: ['BVC'] });
   });
 
   test('E4 — un error del linter sin historia se ve junto al campo', async ({ page }) => {
@@ -294,7 +298,9 @@ test.describe('Builder — mercado EE. UU. / Colombia (#428)', () => {
     await page.getByRole('button', { name: 'Cancel' }).click();
     await page.locator('.sb-card', { hasText: 'E2E BVC Strategy' }).locator('button[title="Edit"]').click();
     await expect(page.getByTestId('sb-market-CO')).toBeChecked();
-    await expect(page.locator('[data-filter-key="exchange"]')).toContainText('BVC');
+    // The BVC exchange comes from the market picker: it is not a rule of the form.
+    await expect(page.locator('[data-filter-key="exchange"]')).toHaveCount(0);
+    await expect(page.getByTestId('sb-currency')).toHaveValue('COP');
 
     await page.getByRole('button', { name: 'Cancel' }).click();
     await page.locator('.sb-card', { hasText: 'E2E US Strategy' }).locator('button[title="Edit"]').click();

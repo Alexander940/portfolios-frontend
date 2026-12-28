@@ -3,6 +3,7 @@
 // fills; it used to be the overview's flat trade log.
 import { useMemo, useState } from 'react';
 
+import { useBookMoney } from '../bookMoney';
 import { classifyFills, sortFills } from '../mapping';
 import type { TradeRow } from '../types';
 
@@ -24,6 +25,7 @@ interface Props {
 
 export function FillsTable({ fills, curve, initialHeld, initialRows = 10, reasonText }: Props) {
   // #282: hide the sub-0.5 %-of-book adjustments (entries/exits always show).
+  const money = useBookMoney();
   const [hideSmall, setHideSmall] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const annotated = useMemo(() => {
@@ -72,9 +74,9 @@ export function FillsTable({ fills, curve, initialHeld, initialRows = 10, reason
                   {kind}
                 </td>
                 <td className="num">{fmtNum(t.shares)}</td>
-                <td className="num">${fmtNum(t.price)}</td>
-                <td className="num">${fmtNum(t.value)}</td>
-                <td className="num dim">${fmtNum(t.cost)}</td>
+                <td className="num">{money.price(t.price)}</td>
+                <td className="num">{money.price(t.value)}</td>
+                <td className="num dim">{money.price(t.cost)}</td>
                 <td data-testid="sb-fill-reason">
                   {t.reason ? (
                     <span className="sb-chip neg">{reasonText?.(t.reason) ?? t.reason}</span>

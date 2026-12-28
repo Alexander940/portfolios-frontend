@@ -8,6 +8,8 @@ import {
   YAxis,
 } from 'recharts';
 
+import { useBookMoney } from '../bookMoney';
+
 interface Row {
   date: string;
   portfolio: number;
@@ -35,8 +37,6 @@ export interface EquityChartSeries {
   color: string;
 }
 
-const fmtCapital = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-
 export function EquityChart({
   data,
   name,
@@ -51,6 +51,8 @@ export function EquityChart({
   height?: number;
 }) {
   const capital = mode === 'capital';
+  // Capital mode prints amounts of the book currency (pesos in millions).
+  const fmtCapital = useBookMoney().axis;
   const portfolioKey = capital ? 'totalValue' : 'portfolio';
   const benchmarkKey = capital ? 'benchmarkValue' : 'benchmark';
   const hasBench = data.some((r) => r[benchmarkKey] != null);
