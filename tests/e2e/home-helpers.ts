@@ -290,3 +290,137 @@ export function pinsHandlers(initial: PinFixture[], opts: { failFirstGet?: boole
 
   return { handler, state };
 }
+
+// ---------------------------------------------------------------------------
+// One pinned element: portfolio detail, positions, curve, rebalances
+// ---------------------------------------------------------------------------
+
+export function positionRow(
+  ticker: string,
+  name: string,
+  weight: number,
+  value: number,
+  pnl: number,
+  pnlPct: number,
+  rating: number | null,
+  over: Record<string, unknown> = {},
+) {
+  return {
+    position_id: `pos-${ticker}`,
+    symbol_id: `sym-${ticker}`,
+    ticker,
+    name,
+    sector: 'Technology',
+    country: 'US',
+    quantity: 10,
+    average_cost: '100.0000',
+    weight_pct: String(weight),
+    entry_date: '2026-03-02',
+    entry_rating: 2,
+    current_price: '110.00',
+    // Decimals llegan como string, igual que en el backend.
+    current_value: value.toFixed(2),
+    unrealized_pnl: pnl.toFixed(2),
+    unrealized_pnl_pct: String(pnlPct),
+    current_rating: rating,
+    rating_changed: false,
+    deal: null,
+    ...over,
+  };
+}
+
+/** `[date, portfolio return %, benchmark return % | null]` → curve response. */
+export function curveOf(
+  points: [string, number, number | null][],
+  over: Record<string, unknown> = {},
+) {
+  return {
+    portfolio_id: 'x',
+    benchmark: 'SPY',
+    return_basis: 'total_return',
+    base_mode: 'index_100',
+    base: 100,
+    benchmark_available: points.some((p) => p[2] !== null),
+    start_date: points[0]?.[0] ?? null,
+    end_date: points[points.length - 1]?.[0] ?? null,
+    points: points.map(([date, port, bench]) => ({
+      date,
+      portfolio_value: (100 + port).toFixed(4),
+      portfolio_return_pct: String(port),
+      benchmark_value: bench === null ? null : (100 + bench).toFixed(4),
+      benchmark_return_pct: bench === null ? null : String(bench),
+      relative_return_pct: bench === null ? null : String(port - bench),
+    })),
+    ...over,
+  };
+}
+
+export function rebalanceRow(date: string, exits: number, entries: number, n = 0) {
+  return {
+    rebalance_id: `reb-${date}-${n}`,
+    rebalance_date: date,
+    executed_at: `${date}T15:00:00Z`,
+    executed_by_email: USER.email,
+    diff_summary: {
+      exits,
+      entries,
+      increases: 0,
+      reductions: 0,
+      unchanged: 5,
+      turnover_pct: 12.5,
+      skipped: [],
+      warnings: [],
+    },
+  };
+}
+
+export interface ElementFixture {
+  portfolio?: Record<string, unknown>;
+  positions?: ReturnType<typeof positionRow>[];
+  /** Curve for a given `start` query value. */
+  curve?: (start: string | null) => unknown;
+  rebalances?: ReturnType<typeof rebalanceRow>[];
+  /** Sections that answer 500 until `fail` is emptied. */
+  fail?: Set<'portfolio' | 'positions' | 'curve' | 'rebalances'>;
+  delayMs?: number;
+}
+
+/** GET handlers for the portfolio endpoints of each pinned element, by portfolio id. */
+export function elementHandler(byPortfolio: Record<string, ElementFixture>): Handler {
+  return ({ method, path, query }) => {
+    const m = /^\/portfolios\/([^/]+)(\/.*)?$/.exec(path);
+    if (method !== 'GET' || !m) return undefined;
+    const fx = byPortfolio[m[1]];
+    if (!fx) return undefined;
+    const rest = m[2] ?? '';
+    const boom = (part: 'portfolio' | 'positions' | 'curve' | 'rebalances') =>
+      fx.fail?.has(part) ? { status: 500, json: { detail: 'boom' } } : null;
+    const delayMs = fx.delayMs;
+
+    if (rest === '') {
+      return boom('portfolio') ?? { json: { ...portfolioRow({ id: m[1], name: 'x' }), ...fx.portfolio }, delayMs };
+    }
+    if (rest === '/positions') {
+      const items = fx.positions ?? [];
+      return (
+        boom('positions') ?? {
+          json: { items, total: items.length, limit: 200, offset: 0 },
+          delayMs,
+        }
+      );
+    }
+    if (rest === '/performance/curve') {
+      return boom('curve') ?? { json: (fx.curve ?? (() => curveOf([])))(query.get('start')), delayMs };
+    }
+    if (rest === '/rebalances') {
+      const items = fx.rebalances ?? [];
+      return (
+        boom('rebalances') ?? {
+          json: { items, total: items.length, limit: 50, offset: 0 },
+          delayMs,
+        }
+      );
+    }
+    return undefined;
+  };
+}

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { getErrorMessage } from '@/lib/apiErrors';
 import { HomeEmptyState } from './HomeEmptyState';
 import { PinnedBar } from './PinnedBar';
 import { PinPickerModal } from './PinPickerModal';
+import { HomePortfolioView } from './portfolio/HomePortfolioView';
 import { getPins, readLastPin, writeLastPin } from './service';
 import { pinKey, pinToTarget, type HomePin, type HomePinList } from './types';
 import './home.css';
@@ -124,7 +126,19 @@ export function HomePage() {
               {selected.name}
             </h1>
           </div>
+          {selected.kind === 'portfolio' && selected.portfolio_id && (
+            <Link
+              to={`/dashboard/analysis/${selected.portfolio_id}`}
+              className="home-btn-primary"
+              data-testid="home-open"
+            >
+              Open portfolio
+            </Link>
+          )}
         </div>
+        {selected.kind === 'portfolio' && selected.portfolio_id && (
+          <HomePortfolioView portfolioId={selected.portfolio_id} name={selected.name} />
+        )}
       </section>
       {picker}
     </div>
