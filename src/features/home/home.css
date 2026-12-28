@@ -539,3 +539,80 @@
 .home-row-detail {
   color: var(--c-text-soft);
 }
+
+/* ---- Tracker: status, notice, schedule chip ---- */
+.home-head-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.home-head-badge:empty {
+  display: none;
+}
+.home-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 11px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.home-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.home-status.active {
+  color: var(--c-pos);
+  background: color-mix(in oklch, var(--c-pos) 12%, transparent);
+}
+.home-status.paused {
+  color: var(--c-warn);
+  background: color-mix(in oklch, var(--c-warn) 14%, transparent);
+}
+.home-status.error {
+  color: var(--c-neg);
+  background: color-mix(in oklch, var(--c-neg) 12%, transparent);
+}
+.home-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.home-notice.warn {
+  background: color-mix(in oklch, var(--c-warn) 12%, transparent);
+  border: 1px solid color-mix(in oklch, var(--c-warn) 35%, transparent);
+}
+.home-notice.error {
+  background: color-mix(in oklch, var(--c-neg) 8%, transparent);
+  border: 1px solid color-mix(in oklch, var(--c-neg) 30%, transparent);
+}
+.home-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--c-text-soft);
+  background: var(--c-bg-softer);
+}
+.home-chip.warn {
+  color: var(--c-text);
+  background: color-mix(in oklch, var(--c-warn) 22%, transparent);
+}

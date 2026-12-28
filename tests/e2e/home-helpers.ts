@@ -424,3 +424,102 @@ export function elementHandler(byPortfolio: Record<string, ElementFixture>): Han
     return undefined;
   };
 }
+
+// ---------------------------------------------------------------------------
+// Tracker endpoints
+// ---------------------------------------------------------------------------
+
+export function trackerResponse(
+  t: { strategyId: string; portfolioId: string; name: string },
+  over: Record<string, unknown> = {},
+) {
+  return {
+    tracker_id: `trk-${t.strategyId}`,
+    strategy_id: t.strategyId,
+    strategy_name: t.name,
+    strategy_version_id: 'ver-1',
+    portfolio_id: t.portfolioId,
+    status: 'active',
+    initial_cash: '100000.00',
+    started_at: '2026-03-02',
+    last_rebalance_date: '2026-12-01',
+    next_rebalance_date: '2027-01-04',
+    last_evaluated_date: '2026-12-24',
+    force_rebalance: false,
+    notifications_enabled: true,
+    last_error: null,
+    created_at: '2026-03-02T14:00:00Z',
+    total_value: '118430.55',
+    cash: '2310.40',
+    pnl_total: '18430.55',
+    pnl_total_pct: '18.43',
+    pnl_day: '-212.10',
+    pnl_day_pct: '-0.18',
+    holdings_count: 15,
+    ...over,
+  };
+}
+
+export function trackerRebalanceRow(seq: number, date: string, trades: number, skipped = false) {
+  return {
+    seq,
+    decision_date: date,
+    fill_date: date,
+    period_end: date,
+    skipped,
+    period_return: 0.012,
+    bench_return: 0.01,
+    excess: 0.002,
+    max_drawdown: -0.03,
+    turnover_pct: 14.2,
+    costs: 12.5,
+    n_entries: skipped ? null : Math.ceil(trades / 2),
+    n_exits: skipped ? null : Math.floor(trades / 2),
+    n_adjust: skipped ? null : 0,
+    n_stops: 0,
+    cash_after: 2000,
+    value_after: 118000,
+    n_positions_before: 15,
+    n_positions_after: 15,
+  };
+}
+
+export interface TrackerFixture {
+  tracker?: Record<string, unknown>;
+  rebalances?: ReturnType<typeof trackerRebalanceRow>[];
+  failTracker?: boolean;
+  delayMs?: number;
+}
+
+/** GET handlers for `/strategies/{id}/tracker` and its rebalances, by strategy id. */
+export function trackerHandler(
+  byStrategy: Record<
+    string,
+    TrackerFixture & { t: { strategyId: string; portfolioId: string; name: string } }
+  >,
+): Handler {
+  return ({ method, path }) => {
+    const m = /^\/strategies\/([^/]+)\/tracker(\/rebalances)?$/.exec(path);
+    if (method !== 'GET' || !m) return undefined;
+    const fx = byStrategy[m[1]];
+    if (!fx) return undefined;
+    if (m[2]) {
+      const items = fx.rebalances ?? [];
+      return {
+        json: {
+          items,
+          total: items.length,
+          summary: {
+            n_executed: items.filter((r) => !r.skipped).length,
+            n_skipped: items.filter((r) => r.skipped).length,
+            pct_periods_beating_bench: null,
+            median_turnover_pct: null,
+            total_costs: 0,
+          },
+        },
+      };
+    }
+    if (fx.failTracker) return { status: 500, json: { detail: 'boom' } };
+    return { json: trackerResponse(fx.t, fx.tracker), delayMs: fx.delayMs };
+  };
+}

@@ -7,6 +7,7 @@ import { HomeEmptyState } from './HomeEmptyState';
 import { PinnedBar } from './PinnedBar';
 import { PinPickerModal } from './PinPickerModal';
 import { HomePortfolioView } from './portfolio/HomePortfolioView';
+import { HomeTrackerView } from './tracker/HomeTrackerView';
 import { getPins, readLastPin, writeLastPin } from './service';
 import { pinKey, pinToTarget, type HomePin, type HomePinList } from './types';
 import './home.css';
@@ -25,6 +26,7 @@ export function HomePage() {
   const [chosenKey, setChosenKey] = useState<string | null>(() => readLastPin());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [badgeSlot, setBadgeSlot] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -125,6 +127,8 @@ export function HomePage() {
             <h1 id="home-heading" className="home-title">
               {selected.name}
             </h1>
+            {/* Lo llena la vista del tracker con su insignia de estado. */}
+            <span ref={setBadgeSlot} className="home-head-badge" />
           </div>
           {selected.kind === 'portfolio' && selected.portfolio_id && (
             <Link
@@ -135,9 +139,26 @@ export function HomePage() {
               Open portfolio
             </Link>
           )}
+          {selected.kind === 'tracker' && selected.strategy_id && (
+            <Link
+              to={`/dashboard/strategy/${selected.strategy_id}`}
+              className="home-btn-primary"
+              data-testid="home-open"
+            >
+              Open tracker
+            </Link>
+          )}
         </div>
         {selected.kind === 'portfolio' && selected.portfolio_id && (
           <HomePortfolioView portfolioId={selected.portfolio_id} name={selected.name} />
+        )}
+        {selected.kind === 'tracker' && selected.strategy_id && selected.portfolio_id && (
+          <HomeTrackerView
+            strategyId={selected.strategy_id}
+            portfolioId={selected.portfolio_id}
+            name={selected.name}
+            badgeSlot={badgeSlot}
+          />
         )}
       </section>
       {picker}
