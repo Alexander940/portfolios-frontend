@@ -6,8 +6,8 @@ import { ProtectedRoute } from './ProtectedRoute';
 import { PublicRoute } from './PublicRoute';
 
 // Lazy load dashboard pages for better performance
-const OverviewPage = lazy(() =>
-  import('@/pages/dashboard/OverviewPage').then((m) => ({ default: m.OverviewPage }))
+const HomePage = lazy(() =>
+  import('@/pages/dashboard/HomePage').then((m) => ({ default: m.HomePage }))
 );
 const AlertsPage = lazy(() =>
   import('@/pages/dashboard/AlertsPage').then((m) => ({ default: m.AlertsPage }))
@@ -107,7 +107,7 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: withSuspense(OverviewPage),
+        element: withSuspense(HomePage),
       },
       {
         path: 'assistant',

@@ -2,7 +2,7 @@ export { LoginPage } from './LoginPage';
 
 // Dashboard pages
 export {
-  OverviewPage,
+  HomePage,
   AlertsPage,
   StrategyTrackerPage,
   MarketsPage,

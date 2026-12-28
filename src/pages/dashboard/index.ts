@@ -1,4 +1,4 @@
-export { OverviewPage } from './OverviewPage';
+export { HomePage } from './HomePage';
 export { AlertsPage } from './AlertsPage';
 export { StrategyTrackerPage } from './StrategyTrackerPage';
 export { StrategyTrackerDetailPage } from './StrategyTrackerDetailPage';
