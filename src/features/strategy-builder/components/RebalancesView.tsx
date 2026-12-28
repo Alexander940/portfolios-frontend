@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { isApiError } from '@/lib/apiErrors';
 
 import { Icon } from '../icons';
-import { formatUsd } from '../mapping';
+import { useBookMoney } from '../bookMoney';
 import {
   barScale,
   beatingCounts,
@@ -17,7 +17,6 @@ import {
   fmtFracPctPlain,
   REBALANCE_SORT_OPTIONS,
   REBALANCES_PAGE_SIZE,
-  fmtUsdExact,
   signCls,
   sortRebalances,
   type RebalanceSortKey,
@@ -73,6 +72,7 @@ function useRebalances(source: RebalancesSource | null): LoadState {
 const dash = (v: number | null | undefined) => (v == null ? '—' : String(v));
 
 function SummaryCards({ data, tracker }: { data: RebalancesIndexResponse; tracker: boolean }) {
+  const money = useBookMoney();
   const s = data.summary;
   const beat = beatingCounts(data.items);
   const cards: { id: string; k: string; v: string; cls?: string; sub?: string }[] = [
@@ -94,16 +94,16 @@ function SummaryCards({ data, tracker }: { data: RebalancesIndexResponse; tracke
       v: fmtFracPctPlain(s.median_turnover_pct),
       sub: 'sólo ejecutados',
     },
-    { id: 'costs', k: 'Costos acumulados', v: formatUsd(Math.round(s.total_costs)), sub: 'comisión + slippage' },
+    { id: 'costs', k: 'Costos acumulados', v: money.abbr(s.total_costs), sub: 'comisión + slippage' },
     // #351: only when the result carries the off-calendar accounting.
     ...(s.total_realized_pnl != null
       ? [
           {
             id: 'realized',
             k: 'P&L realizado total',
-            v: fmtUsdExact(s.total_realized_pnl),
+            v: money.exact(s.total_realized_pnl),
             cls: signCls(s.total_realized_pnl),
-            sub: `rebalanceos ${fmtUsdExact(s.total_realized_pnl_rebalance)} · fuera de calendario ${fmtUsdExact(
+            sub: `rebalanceos ${money.exact(s.total_realized_pnl_rebalance)} · fuera de calendario ${money.exact(
               s.total_realized_pnl_off_calendar,
             )}`,
           },
@@ -190,6 +190,7 @@ function IndexTable({
   onSelect: (seq: number) => void;
   source: RebalancesSource;
 }) {
+  const money = useBookMoney();
   const tracker = source.kind === 'tracker';
   const skipTag = (r: RebalanceIndexRow) => {
     const why = tracker ? (source.skipReasonText?.(r.skip_reason) ?? null) : null;
@@ -260,9 +261,9 @@ function IndexTable({
               <td className="num">{dash(r.n_adjust)}</td>
               <td className="num">{dash(r.n_stops)}</td>
               <td className="num">{fmtFracPctPlain(r.turnover_pct)}</td>
-              <td className="num dim">{r.costs == null ? '—' : formatUsd(Math.round(r.costs))}</td>
+              <td className="num dim">{money.abbr(r.costs)}</td>
               <td className={`num ${signCls(r.realized_pnl ?? null)}`} data-testid="sb-rb-realized">
-                {fmtUsdExact(r.realized_pnl)}
+                {money.exact(r.realized_pnl)}
               </td>
               <td className={`num ${signCls(r.period_return)}`}>
                 {fmtFracPct(r.period_return)}
@@ -275,7 +276,7 @@ function IndexTable({
               </td>
               <td className="num dim">{fmtFracPct(r.bench_return)}</td>
               <td className={`num ${signCls(r.excess)}`}>{fmtFracPct(r.excess)}</td>
-              <td className="num dim">{r.cash_after == null ? '—' : formatUsd(Math.round(r.cash_after))}</td>
+              <td className="num dim">{money.abbr(r.cash_after)}</td>
             </tr>
           ))}
         </tbody>

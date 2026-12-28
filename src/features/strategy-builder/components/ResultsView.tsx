@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 
 import { useBaskets } from '../hooks/useBaskets';
 import { Icon } from '../icons';
+import { isUsd } from '@/lib/format';
+
+import { BookCurrencyProvider, bookMoney, useBookMoney } from '../bookMoney';
 import { formatUsd, type DisplayResult } from '../mapping';
 import { backtestRebalancesSource, downloadTradesCsv } from '../service';
 import { Tip } from './formBits';
@@ -151,6 +154,7 @@ function MetricsGrid({ m, fillsCount }: { m: DisplayResult['metrics']; fillsCoun
  *  other field falls back to an em dash rather than crashing if it's somehow
  *  missing on its own. */
 function TurnoverGrid({ m }: { m: DisplayResult['metrics'] }) {
+  const money = useBookMoney();
   if (m.turnoverPctAnnual == null) return null;
   const cells: {
     k: string;
@@ -169,7 +173,8 @@ function TurnoverGrid({ m }: { m: DisplayResult['metrics'] }) {
     },
     {
       k: 'Total costs',
-      v: m.totalCosts != null ? formatUsd(m.totalCosts) : '—',
+      // Dollars keep the historical text (unrounded `formatUsd`).
+      v: m.totalCosts == null ? '—' : isUsd(money.currency) ? formatUsd(m.totalCosts) : money.abbr(m.totalCosts),
       sub: 'commission + slippage',
     },
     {
@@ -284,10 +289,24 @@ export function ResultsView({
   const zeroCostHighTurnover =
     !!costsAreZero && turnoverPctAnnual != null && turnoverPctAnnual >= HIGH_TURNOVER_PCT_ANNUAL;
 
+  const money = bookMoney(result.currency);
+
   return (
+    <BookCurrencyProvider value={result.currency}>
     <div className="sb-results" data-testid="sb-results">
       <div className="sb-results-head">
         <UniverseBadge basketId={universeBasketId ?? null} />
+        {/* A book simulated off the dollar says so: every amount below is in
+            that currency, starting from its own initial capital. */}
+        {!isUsd(result.currency) && (
+          <span
+            className="sb-chip"
+            data-testid="sb-book-currency"
+            title="Prices, cash, costs and the benchmark are in this currency — no exchange rate is applied."
+          >
+            Amounts in {money.currency} · initial capital {money.abbr(result.initialCash)}
+          </span>
+        )}
       </div>
 
       {result.warnings.length > 0 && (
@@ -453,5 +472,6 @@ export function ResultsView({
         <RebalancesView source={rebalancesSource} cadence={cadence} onRerun={onRerun} />
       )}
     </div>
+    </BookCurrencyProvider>
   );
 }

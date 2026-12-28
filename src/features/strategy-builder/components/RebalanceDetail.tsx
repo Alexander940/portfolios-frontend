@@ -6,8 +6,8 @@
 // (portfolios-backend#351).
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { formatUsd } from '../mapping';
-import { fmtFracPct, fmtFracPctPlain, fmtPp, fmtUsdExact, signCls } from '../rebalances';
+import { useBookMoney, type BookMoney } from '../bookMoney';
+import { fmtFracPct, fmtFracPctPlain, fmtPp, signCls } from '../rebalances';
 import type {
   OffCalendarExit,
   PositionAfter,
@@ -78,9 +78,6 @@ const num = (m: Record<string, unknown>, k: string): number | null => {
   const v = m[k];
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 };
-const usd = (v: number | null) => (v == null ? '—' : formatUsd(Math.round(v)));
-const fmt2 = (v: number | null | undefined) =>
-  v == null ? '—' : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtShares = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 2 });
 const symLabel = (ticker: string | null | undefined, id: string | null | undefined) =>
   ticker ?? (id ? id.slice(0, 8) : '—');
@@ -192,6 +189,7 @@ function Rail({
 // ---------------------------------------------------------------- metrics
 
 function Metrics({ d, tickerOf }: { d: RebalanceDetailOut; tickerOf: (id: string | null | undefined) => string }) {
+  const money = useBookMoney();
   const m = d.metrics;
   const ret = num(m, 'period_return');
   const bench = num(m, 'bench_return');
@@ -214,7 +212,7 @@ function Metrics({ d, tickerOf }: { d: RebalanceDetailOut; tickerOf: (id: string
     { k: 'Retorno del período', v: fmtFracPct(ret), cls: signCls(ret), sub: 'cierre a cierre' },
     { k: 'SPY mismo período · exceso', v: fmtFracPct(bench), sub: <span className={signCls(excess)}>exceso {fmtPp(excess)}</span> },
     { k: 'Máxima caída en el período', v: fmtFracPct(mdd), cls: mdd ? 'neg' : '', sub: 'desde el máximo del período' },
-    { k: 'Rotación · costos', v: fmtFracPctPlain(num(m, 'turnover_pct')), sub: `costos ${usd(num(m, 'costs'))}` },
+    { k: 'Rotación · costos', v: fmtFracPctPlain(num(m, 'turnover_pct')), sub: `costos ${money.abbr(num(m, 'costs'))}` },
     {
       k: 'Movimientos',
       v: (
@@ -229,7 +227,7 @@ function Metrics({ d, tickerOf }: { d: RebalanceDetailOut; tickerOf: (id: string
     },
     {
       k: 'Caja antes → después',
-      v: `${usd(cashB)} → ${usd(cashA)}`,
+      v: `${money.abbr(cashB)} → ${money.abbr(cashA)}`,
       sub:
         cashB != null && cashA != null && valB && valA
           ? `${fmtFracPctPlain(cashB / valB)} → ${fmtFracPctPlain(cashA / valA)} del libro`
@@ -240,18 +238,18 @@ function Metrics({ d, tickerOf }: { d: RebalanceDetailOut; tickerOf: (id: string
           // #351: total = the rebalance's own sells + the off-calendar exits
           // since the previous rebalance.
           k: 'P&L realizado',
-          v: fmtUsdExact(realized),
+          v: money.exact(realized),
           cls: signCls(realized),
           sub: (
             <span data-testid="sb-rb-pnl-split">
-              rebalanceo <span className={signCls(realizedReb)}>{fmtUsdExact(realizedReb)}</span> · fuera de calendario{' '}
-              <span className={signCls(realizedOff)}>{fmtUsdExact(realizedOff)}</span>
+              rebalanceo <span className={signCls(realizedReb)}>{money.exact(realizedReb)}</span> · fuera de calendario{' '}
+              <span className={signCls(realizedOff)}>{money.exact(realizedOff)}</span>
             </span>
           ),
         }
       : {
           k: 'P&L realizado en las salidas',
-          v: usd(realized),
+          v: money.abbr(realized),
           cls: signCls(realized),
           sub: exitList || 'sin salidas',
         },
@@ -272,7 +270,8 @@ function Metrics({ d, tickerOf }: { d: RebalanceDetailOut; tickerOf: (id: string
 
 // ---------------------------------------------------------------- books
 
-function bookSub(n: number, invested: number, cash: number | null, value: number | null): string {
+function bookSub(money: BookMoney, n: number, invested: number, cash: number | null, value: number | null): string {
+  const usd = money.abbr;
   return `${n} posicion${n === 1 ? '' : 'es'} · ${usd(invested)} invertido · ${usd(cash)} caja · valor ${usd(value)}`;
 }
 
@@ -325,13 +324,14 @@ function Book<T>({
 const chip = (v: string) => <span className={`sb-rb-chip sb-rb-chip-${v}`}>{v}</span>;
 
 function BeforeBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean }) {
+  const money = useBookMoney();
   const rows = d.positions_before;
   const invested = rows.reduce((s, p) => s + p.value, 0);
   return (
     <Book<PositionBefore>
       title={tracker ? 'Antes · al cierre' : 'Antes · al cierre de la decisión'}
       testId="sb-rb-before"
-      sub={bookSub(rows.length, invested, num(d.metrics, 'cash_before'), num(d.metrics, 'value_before'))}
+      sub={bookSub(money, rows.length, invested, num(d.metrics, 'cash_before'), num(d.metrics, 'value_before'))}
       rows={rows}
       head={
         <tr>
@@ -349,8 +349,8 @@ function BeforeBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean })
         <tr key={p.symbol_id} className={p.destino === 'sale' ? 'sb-rb-row-sale' : ''}>
           <td style={{ fontWeight: 600 }}>{symLabel(p.ticker, p.symbol_id)}</td>
           <td className="num">{fmtShares(p.shares)}</td>
-          <td className="num">{p.price == null ? '—' : `$${fmt2(p.price)}`}</td>
-          <td className="num">{usd(p.value)}</td>
+          <td className="num">{money.price(p.price)}</td>
+          <td className="num">{money.abbr(p.value)}</td>
           <td className="num">{fmtFracPctPlain(p.weight)}</td>
           <td className="num dim">{p.days_held}</td>
           <td className={`num ${signCls(p.unrealized_pnl_pct)}`}>{fmtFracPct(p.unrealized_pnl_pct)}</td>
@@ -362,13 +362,14 @@ function BeforeBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean })
 }
 
 function AfterBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean }) {
+  const money = useBookMoney();
   const rows = d.positions_after;
   const invested = rows.reduce((s, p) => s + p.value, 0);
   return (
     <Book<PositionAfter>
       title={tracker ? 'Después · al mismo cierre' : 'Después · tras la apertura de ejecución'}
       testId="sb-rb-after"
-      sub={bookSub(rows.length, invested, num(d.metrics, 'cash_after'), num(d.metrics, 'value_after'))}
+      sub={bookSub(money, rows.length, invested, num(d.metrics, 'cash_after'), num(d.metrics, 'value_after'))}
       rows={rows}
       head={
         <tr>
@@ -386,8 +387,8 @@ function AfterBook({ d, tracker }: { d: RebalanceDetailOut; tracker: boolean }) 
         <tr key={p.symbol_id} className={p.cambio === 'nueva' ? 'sb-rb-row-nueva' : ''}>
           <td style={{ fontWeight: 600 }}>{symLabel(p.ticker, p.symbol_id)}</td>
           <td className="num">{fmtShares(p.shares)}</td>
-          <td className="num">{p.price == null ? '—' : `$${fmt2(p.price)}`}</td>
-          <td className="num">{usd(p.value)}</td>
+          <td className="num">{money.price(p.price)}</td>
+          <td className="num">{money.abbr(p.value)}</td>
           <td className="num">
             {fmtFracPctPlain(p.weight)} <span className="dim">· {fmtFracPctPlain(p.target_weight)}</span>
           </td>
@@ -424,6 +425,7 @@ function ExitsTable({
   testId: string;
   reasonText?: ReasonText;
 }) {
+  const money = useBookMoney();
   const total = exits.reduce((s, e) => s + e.pnl, 0);
   return (
     <div className="sb-rb-exits-scroll">
@@ -448,12 +450,12 @@ function ExitsTable({
               </td>
               <td className="dim">{e.date}</td>
               <td className="num sb-rb-exits-wide">{fmtShares(e.shares)}</td>
-              <td className="num sb-rb-exits-wide">${fmt2(e.cost_basis)}</td>
-              <td className="num">${fmt2(e.price)}</td>
+              <td className="num sb-rb-exits-wide">{money.price(e.cost_basis)}</td>
+              <td className="num">{money.price(e.price)}</td>
               {/* $ and % share a cell: with a long reason chip a ninth column
                   fell outside the panel at 1280 px. */}
               <td className={`num ${signCls(e.pnl)}`}>
-                {fmtUsdExact(e.pnl)} <span className="sb-rb-exit-pct">{fmtFracPct(e.pnl_pct)}</span>
+                {money.exact(e.pnl)} <span className="sb-rb-exit-pct">{fmtFracPct(e.pnl_pct)}</span>
               </td>
             </tr>
           ))}
@@ -464,7 +466,7 @@ function ExitsTable({
             <td className="sb-rb-exits-wide" />
             <td className="sb-rb-exits-wide" />
             <td />
-            <td className={`num ${signCls(total)}`}>{fmtUsdExact(total)}</td>
+            <td className={`num ${signCls(total)}`}>{money.exact(total)}</td>
           </tr>
         </tfoot>
       </table>
@@ -473,6 +475,7 @@ function ExitsTable({
 }
 
 function Stops({ d, source }: { d: RebalanceDetailOut; source: RebalancesSource }) {
+  const money = useBookMoney();
   const tracker = source.kind === 'tracker';
   const reasonText = source.exitReasonText;
   // #351: a result computed (or recomputed) with the off-calendar accounting
@@ -494,7 +497,7 @@ function Stops({ d, source }: { d: RebalanceDetailOut; source: RebalancesSource 
                 <li key={`${t.symbol_id}-${t.date}-${i}`}>
                   <b>{symLabel(t.ticker, t.symbol_id)}</b> {t.reason && <span className="sb-chip neg">{t.reason}</span>}{' '}
                   <span className="dim">
-                    {t.date} · apertura ${fmt2(t.price)} · {fmtShares(t.shares)} acciones · {usd(t.value)}
+                    {t.date} · apertura {money.price(t.price)} · {fmtShares(t.shares)} acciones · {money.abbr(t.value)}
                   </span>
                 </li>
               ))}
