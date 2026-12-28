@@ -73,6 +73,7 @@ const DEFAULTS: Handler = ({ method, path }) => {
   if (path === '/alerts/events') return { json: { ...EMPTY_PAGE, limit: 30 } };
   if (path === '/alerts') return { json: EMPTY_PAGE };
   if (path === '/alerts/fields') return { json: [] };
+  if (path === '/portfolios/events') return { json: { ...EMPTY_PAGE, limit: 30 } };
   return undefined;
 };
 
@@ -522,4 +523,120 @@ export function trackerHandler(
     if (fx.failTracker) return { status: 500, json: { detail: 'boom' } };
     return { json: trackerResponse(fx.t, fx.tracker), delayMs: fx.delayMs };
   };
+}
+
+// ---------------------------------------------------------------------------
+// Alerts of one element: alert events + portfolio events
+// ---------------------------------------------------------------------------
+
+export function alertEvent(
+  n: number,
+  ticker: string,
+  date: string,
+  title: string,
+  read = false,
+) {
+  return {
+    event_id: `evt-${n}`,
+    alert_id: `alert-${n}`,
+    symbol_id: `sym-${ticker}`,
+    ticker,
+    data_date: date,
+    field: 'price',
+    operator: 'gt',
+    threshold: '100',
+    observed_value: '101',
+    title,
+    read_at: read ? `${date}T12:00:00Z` : null,
+    created_at: `${date}T09:00:00Z`,
+  };
+}
+
+export function portfolioEvent(
+  type: 'upgrade' | 'downgrade' | 'mover' | 'deal',
+  ticker: string,
+  date: string,
+  over: Record<string, unknown> = {},
+) {
+  return {
+    event_type: type,
+    ticker,
+    name: `${ticker} Inc.`,
+    sector: 'Technology',
+    portfolio_id: 'x',
+    portfolio_name: 'x',
+    previous_rating: type === 'upgrade' ? 1 : type === 'downgrade' ? 2 : null,
+    current_rating: type === 'upgrade' ? 2 : type === 'downgrade' ? -1 : null,
+    rating_delta: null,
+    move_pct: type === 'mover' ? 5.2 : null,
+    as_of: date,
+    held_in_portfolios: 1,
+    deal:
+      type === 'deal'
+        ? {
+            status: 'announced',
+            acquirer: 'Acme Corp',
+            payment_type: 'cash',
+            deal_price: 50,
+            exchange_ratio: null,
+            announced_date: date,
+            expected_close_date: null,
+            closed_date: null,
+            spread_pct: 2.1,
+          }
+        : null,
+    ...over,
+  };
+}
+
+export interface AlertsFixture {
+  alerts?: ReturnType<typeof alertEvent>[];
+  events?: ReturnType<typeof portfolioEvent>[];
+  failAlerts?: boolean;
+  failEvents?: boolean;
+  delayMs?: number;
+}
+
+/** Stateful alerts API: lists by `portfolio_id`, unread count, mark-read. */
+export function alertsHandler(byPortfolio: Record<string, AlertsFixture>) {
+  const state = { markRead: [] as string[][] };
+  const all = () => Object.values(byPortfolio).flatMap((f) => f.alerts ?? []);
+  const handler: Handler = ({ method, path, query, body }) => {
+    if (method === 'GET' && path === '/alerts/events/unread-count') {
+      return { json: { count: all().filter((a) => !a.read_at).length } };
+    }
+    if (method === 'POST' && path === '/alerts/events/mark-read') {
+      const ids = ((body as { event_ids?: string[] })?.event_ids ?? []) as string[];
+      state.markRead.push(ids);
+      let marked = 0;
+      for (const a of all()) {
+        if (ids.includes(a.event_id) && !a.read_at) {
+          a.read_at = '2026-12-28T12:00:00Z';
+          marked += 1;
+        }
+      }
+      return { json: { marked } };
+    }
+    const pid = query.get('portfolio_id');
+    if (method !== 'GET' || !pid) return undefined;
+    const fx = byPortfolio[pid] ?? {};
+    if (path === '/alerts/events') {
+      if (fx.failAlerts) return { status: 500, json: { detail: 'boom' } };
+      const limit = Number(query.get('limit') ?? 30);
+      const items = [...(fx.alerts ?? [])]
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, limit);
+      return {
+        json: { items, total: (fx.alerts ?? []).length, limit, offset: 0 },
+        delayMs: fx.delayMs,
+      };
+    }
+    if (path === '/portfolios/events') {
+      if (fx.failEvents) return { status: 500, json: { detail: 'boom' } };
+      const items = fx.events ?? [];
+      return { json: { items, total: items.length, limit: 30, offset: 0 }, delayMs: fx.delayMs };
+    }
+    return undefined;
+  };
+  return { handler, state };
 }

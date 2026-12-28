@@ -42,13 +42,28 @@ export async function deleteAlert(alertId: string): Promise<void> {
   await apiClient.delete(`/alerts/${alertId}`);
 }
 
-export async function listAlertEvents(params?: {
-  unread_only?: boolean;
-  limit?: number;
-  offset?: number;
-}): Promise<AlertEventListResponse> {
-  const { data } = await apiClient.get<AlertEventListResponse>('/alerts/events', { params });
+export async function listAlertEvents(
+  params?: {
+    unread_only?: boolean;
+    limit?: number;
+    offset?: number;
+    /** Sólo eventos de símbolos que ese portafolio tiene hoy (portfolios-backend#432). */
+    portfolio_id?: string;
+  },
+  signal?: AbortSignal,
+): Promise<AlertEventListResponse> {
+  const { data } = await apiClient.get<AlertEventListResponse>('/alerts/events', {
+    params,
+    signal,
+  });
   return data;
+}
+
+/** Evento de ventana: alguien marcó eventos como leídos fuera de la campana. */
+export const UNREAD_CHANGED_EVENT = 'alerts:unread-changed';
+
+export function notifyUnreadChanged(): void {
+  window.dispatchEvent(new Event(UNREAD_CHANGED_EVENT));
 }
 
 export async function getUnreadCount(): Promise<number> {

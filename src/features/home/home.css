@@ -616,3 +616,86 @@
   color: var(--c-text);
   background: color-mix(in oklch, var(--c-warn) 22%, transparent);
 }
+
+/* ---- Alerts panel ---- */
+.home-alert-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--c-border);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--c-text);
+  text-align: left;
+}
+button.home-alert-row {
+  cursor: pointer;
+}
+button.home-alert-row:hover {
+  background: var(--c-bg-soft);
+}
+.home-rows li:last-child .home-alert-row {
+  border-bottom: 0;
+}
+.home-alert-kind {
+  flex: none;
+  min-width: 44px;
+  margin-top: 1px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--c-text-soft);
+  background: var(--c-bg-softer);
+}
+.home-alert-kind.alert {
+  color: var(--c-accent-text);
+  background: color-mix(in oklch, var(--c-accent) 12%, transparent);
+}
+.home-alert-kind.deal {
+  color: var(--c-text);
+  background: color-mix(in oklch, var(--c-warn) 22%, transparent);
+}
+.home-alert-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.home-alert-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-accent);
+}
+.home-row-date-inline {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--c-text-dim);
+  white-space: nowrap;
+}
+.home-alert-text {
+  display: block;
+  margin-top: 2px;
+  color: var(--c-text-soft);
+  overflow-wrap: anywhere;
+}
+.home-alert-text.unread {
+  font-weight: 600;
+  color: var(--c-text);
+}
+.home-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

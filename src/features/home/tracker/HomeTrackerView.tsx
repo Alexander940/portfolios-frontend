@@ -7,6 +7,7 @@ import { getTracker, trackerRebalancesSource } from '@/features/tracker/service'
 import type { TrackerStatus } from '@/features/tracker/types';
 import { rangeStart, type RangeId } from '../ranges';
 import { useRequest } from '../useRequest';
+import { HomeAlertsPanel } from '../alerts/HomeAlertsPanel';
 import { ActivityCard, type ActivityRow } from '../sections/ActivityCard';
 import { CurveCard } from '../sections/CurveCard';
 import { summarizeCurve } from '../sections/curveSummary';
@@ -173,6 +174,11 @@ export function HomeTrackerView({ strategyId, portfolioId, name, badgeSlot }: Ho
           />
         </div>
         <div className="home-col-side">
+          <HomeAlertsPanel
+            portfolioId={portfolioId}
+            ownerLabel="tracker"
+            holdings={positions.data?.items}
+          />
           <section className="card home-card-pad" data-testid="home-rebalance">
             <h2 className="card-title">Next rebalance</h2>
             {tracker.status === 'loading' && <p className="home-rebalance-note">Loading…</p>}

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import { SymbolModal } from '@/components/symbol';
-import { getUnreadCount, listAlertEvents, markEventsRead } from './service';
+import {
+  UNREAD_CHANGED_EVENT,
+  getUnreadCount,
+  listAlertEvents,
+  markEventsRead,
+} from './service';
 import { formatDate } from './lib';
 import type { AlertEvent } from './types';
 
@@ -38,6 +43,13 @@ export function NotificationsBell() {
     void refreshCount();
     const id = setInterval(() => void refreshCount(), POLL_MS);
     return () => clearInterval(id);
+  }, [refreshCount]);
+
+  // otra pantalla (la home) marcó eventos como leídos
+  useEffect(() => {
+    const onChanged = () => void refreshCount();
+    window.addEventListener(UNREAD_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(UNREAD_CHANGED_EVENT, onChanged);
   }, [refreshCount]);
 
   // refresco al navegar (los eventos aparecen tras el cierre, no en vivo)

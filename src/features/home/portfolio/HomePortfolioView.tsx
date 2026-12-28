@@ -10,6 +10,7 @@ import {
 } from '@/services/portfolioService';
 import { rangeStart, type RangeId } from '../ranges';
 import { useRequest } from '../useRequest';
+import { HomeAlertsPanel } from '../alerts/HomeAlertsPanel';
 import { ActivityCard, MAX_ACTIVITY, type ActivityRow } from '../sections/ActivityCard';
 import { CurveCard } from '../sections/CurveCard';
 import { summarizeCurve } from '../sections/curveSummary';
@@ -119,6 +120,11 @@ export function HomePortfolioView({ portfolioId, name }: { portfolioId: string; 
           />
         </div>
         <div className="home-col-side">
+          <HomeAlertsPanel
+            portfolioId={portfolioId}
+            ownerLabel="portfolio"
+            holdings={positions.data?.items}
+          />
           <section className="card home-card-pad" data-testid="home-rebalance">
             <h2 className="card-title">Last rebalance</h2>
             {portfolio.status === 'loading' && (
