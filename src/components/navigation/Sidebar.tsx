@@ -23,7 +23,7 @@ export function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
-                end={false}
+                end={item.end ?? false}
                 className={({ isActive }) =>
                   `nav-item ${isActive ? 'active' : ''}`
                 }

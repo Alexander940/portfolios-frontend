@@ -8,6 +8,7 @@ import {
   Blocks,
   Sparkles,
   Layers,
+  Home,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -15,6 +16,8 @@ export interface NavItem {
   path: string;
   label: string;
   icon: LucideIcon;
+  /** Activo sólo en la ruta exacta (Home: `/dashboard` es prefijo de todas). */
+  end?: boolean;
 }
 
 export interface NavSection {
@@ -26,6 +29,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: 'Workspace',
     items: [
+      { path: '/dashboard', label: 'Home', icon: Home, end: true },
       { path: '/dashboard/analysis', label: 'Portfolios', icon: PieChart },
       { path: '/dashboard/assistant', label: 'Assistant', icon: Sparkles },
       { path: '/dashboard/strategy', label: 'Strategy Tracker', icon: Target },

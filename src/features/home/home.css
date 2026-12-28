@@ -1,0 +1,228 @@
+/* Home feature styles ("home-" prefix).
+   Shell primitives (.card, .stat-card, .tbl…) come from src/index.css; only
+   home-specific bits live here. */
+
+.home-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.home-eyebrow {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--c-text-dim);
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+/* ---- Pinned row ---- */
+.home-pins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.home-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 6px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--c-border);
+  background: var(--c-bg);
+  color: var(--c-text-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.08s, color 0.08s, border-color 0.08s;
+}
+.home-pin:hover {
+  background: var(--c-bg-soft);
+  color: var(--c-text);
+}
+.home-pin.on {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent);
+  color: var(--c-accent-text);
+}
+.home-pin.add {
+  border-style: dashed;
+  border-color: var(--c-border-strong);
+}
+.home-pin-kind {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  opacity: 0.8;
+  flex: none;
+}
+.home-pin-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Heading ---- */
+.home-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.home-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.home-head-main {
+  min-width: 0;
+}
+.home-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+
+/* ---- States ---- */
+.home-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 0;
+  color: var(--c-text-soft);
+  font-size: 13px;
+}
+.home-error {
+  padding: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.home-error-text {
+  margin: 0;
+  color: var(--c-neg);
+  font-size: 13px;
+}
+.home-empty {
+  padding: 40px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.home-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+}
+.home-empty-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+.home-empty-text {
+  margin: 0 0 8px;
+  max-width: 420px;
+  color: var(--c-text-soft);
+  font-size: 13px;
+}
+
+/* ---- Picker ---- */
+.home-picker-count {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--c-text-soft);
+}
+.home-picker-group + .home-picker-group {
+  margin-top: 16px;
+}
+.home-picker-title {
+  margin: 0 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--c-text-dim);
+}
+.home-picker-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--c-text-dim);
+}
+.home-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+}
+.home-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--c-border);
+}
+.home-picker-row:last-child {
+  border-bottom: 0;
+}
+.home-picker-name {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.home-picker-note {
+  display: block;
+  font-size: 11px;
+  color: var(--c-text-dim);
+}
+.home-picker-btn {
+  flex: none;
+  min-width: 68px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--c-border-strong);
+  background: var(--c-bg);
+  color: var(--c-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.home-picker-btn.on {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent);
+  color: var(--c-accent-text);
+}
+.home-picker-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
