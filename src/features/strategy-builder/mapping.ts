@@ -35,6 +35,7 @@ import {
   type RuleSectionKey,
   type ScreenerFieldKey,
   type StrategySpec,
+  type ThenByKey,
   type UniverseSpec,
   type WeightMethod,
 } from './types';
@@ -535,6 +536,8 @@ export const SORT_FIELDS: { k: string; label: string }[] = [
   { k: 'adx', label: 'ADX' },
   { k: 'market_cap', label: 'Market Cap' },
   { k: 'alpha', label: 'Alpha (12M vs S&P)' },
+  // Ranking key since the tiebreak cascade (#444): `sort_by` and `then_by`.
+  { k: 'sharpe_6m', label: 'Sharpe 6M' },
   // Indicador de noticias (#268): en un backtest exige NEWS_INDICATOR_HISTORY_FROM.
   { k: 'news_score', label: 'News score' },
 ];
@@ -618,6 +621,7 @@ export const DEFAULT_CONFIG: BuilderConfig = {
   exitRatingLong: -1,
   sortBy: 'rating',
   sortOrder: 'desc',
+  thenBy: [],
   topN: 25,
   perSector: false,
   maxPerSector: 5,
@@ -743,9 +747,12 @@ export function normalizeCfg(cfg: BuilderConfig): BuilderConfig {
   // #428: configs saved before the market picker have no key → the US (the
   // only market until then). Validated, like `universeSource`.
   const market: Market = saved.market === 'CO' ? 'CO' : 'US';
+  // #447: configs saved before the «Then by» rows have no key → no rows.
+  const thenBy = readThenBy(saved.thenBy);
   const out = {
     ...DEFAULT_CONFIG,
     ...cfg,
+    thenBy,
     additionalRules,
     selectionFilters,
     holdFilters,
@@ -1250,6 +1257,33 @@ export function sortHiddenInMarket(key: string, market: Market): boolean {
   return market === 'CO' && CO_HIDDEN_SORTS.has(key);
 }
 
+/** Most «Then by» rows a strategy can carry (backend: 422 above it). */
+export const MAX_THEN_BY = 3;
+
+const sortFieldLabel = (k: string): string => SORT_FIELDS.find((f) => f.k === k)?.label ?? k;
+
+/** The fields «Then by» row `index` can choose (#447): the ranking fields of
+ *  the market, minus «Rank by» and the fields of the other rows — the backend
+ *  rejects a key equal to `sort_by` or repeated. The row's own field is always
+ *  offered (the select must show what is saved, even a hidden or unknown one).
+ *  `index === cfg.thenBy.length` gives the options of a row about to be added. */
+export function thenByOptions(cfg: BuilderConfig, index: number): { k: string; label: string }[] {
+  const own = cfg.thenBy[index]?.field;
+  const taken = new Set([cfg.sortBy, ...cfg.thenBy.filter((_, i) => i !== index).map((t) => t.field)]);
+  const out = SORT_FIELDS.filter(
+    (f) => f.k === own || (!taken.has(f.k) && !sortHiddenInMarket(f.k, cfg.market)),
+  );
+  if (own && !out.some((f) => f.k === own)) out.push({ k: own, label: own });
+  return out;
+}
+
+/** Change «Rank by»: a «Then by» row on the new field goes away (a key can't
+ *  repeat `sort_by`). */
+export function withSortBy(cfg: BuilderConfig, sortBy: string): BuilderConfig {
+  const thenBy = cfg.thenBy.filter((t) => t.field !== sortBy);
+  return { ...cfg, sortBy, thenBy: thenBy.length === cfg.thenBy.length ? cfg.thenBy : thenBy };
+}
+
 /** One thing the form would remove on a market switch (shown in the dialog). */
 export interface MarketConflict {
   label: string;
@@ -1290,6 +1324,10 @@ const RULE_SECTION_LABEL: Record<RuleSectionKey, string> = {
 };
 const RULE_SECTIONS: RuleSectionKey[] = ['additionalRules', 'selectionFilters', 'holdFilters'];
 
+/** «Rank by» after a switch to `target`: reset when hidden there. */
+const marketSortBy = (cfg: BuilderConfig, target: Market): string =>
+  sortHiddenInMarket(cfg.sortBy, target) ? DEFAULT_CONFIG.sortBy : cfg.sortBy;
+
 /** What `applyMarket(cfg, target)` would remove — empty when the switch
  *  loses nothing (then the form switches without asking). */
 export function marketConflicts(cfg: BuilderConfig, target: Market): MarketConflict[] {
@@ -1315,6 +1353,12 @@ export function marketConflicts(cfg: BuilderConfig, target: Market): MarketConfl
   if (sortHiddenInMarket(cfg.sortBy, target)) {
     const label = SORT_FIELDS.find((f) => f.k === cfg.sortBy)?.label ?? cfg.sortBy;
     out.push({ label: `Rank by: ${label} (reset to ${SORT_FIELDS[0].label})` });
+  }
+  const nextSort = marketSortBy(cfg, target);
+  for (const t of cfg.thenBy) {
+    if (sortHiddenInMarket(t.field, target) || t.field === nextSort) {
+      out.push({ label: `Then by: ${sortFieldLabel(t.field)}` });
+    }
   }
   return out;
 }
@@ -1347,11 +1391,15 @@ function stripRules(rules: RuleEntry[], target: Market): RuleEntry[] {
 
 /** Switch the form to `target`, removing what `marketConflicts` lists. */
 export function applyMarket(cfg: BuilderConfig, target: Market): BuilderConfig {
+  const sortBy = marketSortBy(cfg, target);
   return {
     ...cfg,
     market: target,
     companySizes: target === 'CO' ? [] : cfg.companySizes,
-    sortBy: sortHiddenInMarket(cfg.sortBy, target) ? DEFAULT_CONFIG.sortBy : cfg.sortBy,
+    sortBy,
+    // «Then by» rows hidden in the market go, and so does one on the field
+    // «Rank by» was reset to.
+    thenBy: cfg.thenBy.filter((t) => !sortHiddenInMarket(t.field, target) && t.field !== sortBy),
     additionalRules: stripRules(cfg.additionalRules, target),
     selectionFilters: stripRules(cfg.selectionFilters, target),
     holdFilters: stripRules(cfg.holdFilters, target),
@@ -1359,7 +1407,18 @@ export function applyMarket(cfg: BuilderConfig, target: Market): BuilderConfig {
 }
 
 /** Where the form shows a backtest error of the linter (#428). */
-export type LintErrorSlot = RuleSectionKey | 'sortBy' | 'weighting' | 'trailingStopAtr' | 'form';
+export type LintErrorSlot =
+  | RuleSectionKey
+  | 'sortBy'
+  | `thenBy.${number}`
+  | 'weighting'
+  | 'trailingStopAtr'
+  | 'form';
+
+/** Start of the `location` of a violation on a «Then by» key (#447):
+ *  `selection.then_by[<i>]`, optionally followed by `[news_history]` or
+ *  `[market_history]` — matched by prefix. */
+const THEN_BY_LOCATION = /^selection\.then_by\[(\d+)\]/;
 
 /** Suffix of the `location` of a «no history in this market» violation
  *  (backend `MARKET_HISTORY_TAG`, #424). */
@@ -1371,6 +1430,8 @@ function lintSlot(location: string): LintErrorSlot {
   if (location.startsWith('selection_filters.')) return 'selectionFilters';
   if (location.startsWith('hold_filters.')) return 'holdFilters';
   if (location.startsWith('selection.sort_by')) return 'sortBy';
+  const thenBy = location.match(THEN_BY_LOCATION);
+  if (thenBy) return `thenBy.${Number(thenBy[1])}`;
   if (location.startsWith('weighting.') || location.startsWith('layered.')) return 'weighting';
   if (location.startsWith('rebalance.trailing_stop_atr')) return 'trailingStopAtr';
   return 'form';
@@ -1382,13 +1443,15 @@ const lintFieldLabel = (v: string): string =>
 /** A failed backtest's error (`GET /backtests/{id}` → `error`, the text of
  *  the backend `PITLintError`: one `  - <location>: '<field>' (source
  *  '<alias>') — <reason>` line per violation) → the messages by the form slot
- *  they belong next to, or `null` when it carries no `[market_history]`
- *  violation (any other failure keeps the results-view error). Lines of the
- *  other lint rules that come along go to `form`. */
+ *  they belong next to, or `null` when it carries neither a
+ *  `[market_history]` violation nor one on a «Then by» key (#447: those have
+ *  a row to show next to, with or without a history suffix) — any other
+ *  failure keeps the results-view error. Lines of the other lint rules that
+ *  come along go to `form`. */
 export function marketHistoryErrors(
   error: string | null | undefined,
 ): Partial<Record<LintErrorSlot, string>> | null {
-  if (!error || !error.includes(MARKET_HISTORY_TAG)) return null;
+  if (!error || !(error.includes(MARKET_HISTORY_TAG) || error.includes('selection.then_by['))) return null;
   const out: Partial<Record<LintErrorSlot, string>> = {};
   let found = false;
   for (const line of error.split('\n')) {
@@ -1397,11 +1460,26 @@ export function marketHistoryErrors(
     const [, location, rest] = m;
     const parts = rest.match(/^'([^']*)'\s+\(source\s+'[^']*'\)\s+—\s+(.*)$/);
     const msg = parts ? `${lintFieldLabel(parts[1])}: ${parts[2]}` : rest;
-    if (location.endsWith(MARKET_HISTORY_TAG)) found = true;
     const slot = lintSlot(location);
+    if (location.endsWith(MARKET_HISTORY_TAG) || slot.startsWith('thenBy.')) found = true;
     out[slot] = out[slot] ? `${out[slot]}\n${msg}` : msg;
   }
   return found ? out : null;
+}
+
+/** `selection.then_by` of a stored spec → «Then by» rows. Absent (the stored
+ *  form of «no keys»), null or malformed → no rows; an entry without a field
+ *  is skipped. */
+function readThenBy(raw: unknown): ThenByKey[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ThenByKey[] = [];
+  for (const e of raw) {
+    if (!e || typeof e !== 'object') continue;
+    const { field, order } = e as { field?: unknown; order?: unknown };
+    if (typeof field !== 'string' || field === '') continue;
+    out.push({ field, order: order === 'asc' ? 'asc' : 'desc' });
+  }
+  return out;
 }
 
 export function cfgToSpec(cfg: BuilderConfig): StrategySpec {
@@ -1447,6 +1525,11 @@ export function cfgToSpec(cfg: BuilderConfig): StrategySpec {
       sort_order: cfg.sortOrder,
       top_n: cfg.topN,
       per_sector: cfg.perSector ? cfg.maxPerSector : null,
+      // Omitted when empty (#447): the backend stores no `then_by` for a spec
+      // without keys, and a strategy without them keeps its body as before.
+      ...(cfg.thenBy?.length
+        ? { then_by: cfg.thenBy.map(({ field, order }) => ({ field, order })) }
+        : {}),
     },
     // The layered pipeline is the weighting model now; `weighting` stays at the
     // vestigial default (the backtester reads `layered` when present). Omitted
@@ -1656,6 +1739,7 @@ export function specToConfig(spec: StrategySpec, name: string): BuilderConfig {
     exitRatingLong: ee?.exit_rating_long ?? DEFAULT_CONFIG.exitRatingLong,
     sortBy: sel?.sort_by ?? DEFAULT_CONFIG.sortBy,
     sortOrder: sel?.sort_order ?? DEFAULT_CONFIG.sortOrder,
+    thenBy: readThenBy(sel?.then_by),
     topN: sel?.top_n ?? DEFAULT_CONFIG.topN,
     perSector: sel?.per_sector != null,
     maxPerSector: sel?.per_sector ?? DEFAULT_CONFIG.maxPerSector,

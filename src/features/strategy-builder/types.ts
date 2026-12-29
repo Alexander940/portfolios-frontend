@@ -506,11 +506,23 @@ export interface EntryExitSpec {
   use_trail_stop: boolean;
 }
 
+/** One tiebreak key of the ranking (#447): orders the names tied on the
+ *  previous key. */
+export interface ThenByKey {
+  field: string;
+  order: SortOrder;
+}
+
 export interface SelectionSpec {
   sort_by: string;
   sort_order: SortOrder;
   top_n: number;
   per_sector?: number | null;
+  /** Tiebreak keys after `sort_by`, 0–3 (#447). A spec without keys has NO
+   *  `then_by` (absent = empty) — never sent empty, so a strategy without
+   *  them keeps its body and content_hash. Ties left after the last key are
+   *  broken by ticker (A→Z) in the engine. */
+  then_by?: ThenByKey[];
 }
 
 export interface WeightingSpec {
@@ -955,6 +967,9 @@ export interface SelectionRow {
   score: number | null;
   /** Position in the `sort_by` ranking — null for the same reason as `score`. */
   rank: number | null;
+  /** The value of each `then_by` key for this candidate (#447) — null when it
+   *  has none. Absent on traces of an API older than the tiebreak keys. */
+  tiebreak_values?: Record<string, number | null> | null;
   /** Stage key where this candidate exited the funnel; null = it made it into
    *  the portfolio at the last rebalance. */
   exit_stage: SelectionStageKey | null;
@@ -972,6 +987,9 @@ export type WeightsSource = 'ssga_spy' | 'market_cap' | 'market_cap_fallback';
 export interface SelectionTraceResponse {
   as_of: string;
   sort_by: string;
+  /** The strategy's tiebreak keys, as in the spec (#447). Absent on traces of
+   *  an older API and on strategies without keys. */
+  then_by?: ThenByKey[] | null;
   candidates_count: number;
   total: number;
   /** True if the backend's 5,000-row hard cap trimmed `rows` — must be surfaced
@@ -1208,6 +1226,8 @@ export interface BuilderConfig {
   // selection
   sortBy: string;
   sortOrder: SortOrder;
+  /** «Then by» rows (#447) → `selection.then_by`; empty = no tiebreak keys. */
+  thenBy: ThenByKey[];
   topN: number;
   perSector: boolean;
   maxPerSector: number;
