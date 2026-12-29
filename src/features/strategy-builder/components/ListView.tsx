@@ -203,7 +203,9 @@ export function ListView({
                   )}
                 </div>
                 <div className="sb-card-desc">
-                  Top {s.cfg.topN} · rank by {s.cfg.sortBy} · {s.cfg.rebalance}
+                  Top {s.cfg.topN} · rank by {s.cfg.sortBy}
+                  {/* Drafts saved before the «Then by» rows have no list (#447). */}
+                  {(s.cfg.thenBy ?? []).map((t) => `, then ${t.field}`).join('')} · {s.cfg.rebalance}
                 </div>
                 <div className="sb-card-updated">Updated {ago(s.updated)}</div>
               </div>
