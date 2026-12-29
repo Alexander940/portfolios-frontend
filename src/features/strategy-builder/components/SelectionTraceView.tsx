@@ -16,6 +16,8 @@ import {
   rowsAtStage,
   STAGE_LABELS,
   stageDropLabel,
+  tiebreakValue,
+  traceThenBy,
   traceWeightsSource,
   universeSourceLabel,
   weightsSourceLabel,
@@ -100,6 +102,9 @@ export function SelectionTraceView({ jobId }: { jobId: string | null }) {
   }
 
   const sortLabel = sortKeyLabel(data.sort_by);
+  // #447 — tiebreak keys: one column each, and the order the ranking applied
+  // them in. None on an older API or a strategy without keys.
+  const thenBy = traceThenBy(data);
   const showIndexWeight = hasIndexWeights(data.rows);
   const weightsFrom = weightsSourceLabel(traceWeightsSource(data));
 
@@ -125,9 +130,16 @@ export function SelectionTraceView({ jobId }: { jobId: string | null }) {
           </span>
           <span>
             <b>Massive tie at the top of the ranking.</b> <b>{ties.tiedCount}</b> candidates share
-            the best <b>{sortLabel}</b> value (<b>{fmtScore(ties.topScore)}</b>) — with a
-            low-cardinality ranking key, order within the tie is arbitrary. Rank shown below
-            reflects the engine's tie-break, not a meaningful distinction.
+            the best <b>{sortLabel}</b> value (<b>{fmtScore(ties.topScore)}</b>) —{' '}
+            {thenBy.length > 0 ? (
+              // #447: with tiebreak keys the order inside the tie is declared.
+              <>order within the tie follows the “Then by” keys shown below, then the ticker.</>
+            ) : (
+              <>
+                with a low-cardinality ranking key, order within the tie is arbitrary. Rank shown below
+                reflects the engine's tie-break, not a meaningful distinction.
+              </>
+            )}
           </span>
         </div>
       )}
@@ -173,6 +185,15 @@ export function SelectionTraceView({ jobId }: { jobId: string | null }) {
                   </button>
                 </>
               )}
+              {thenBy.length > 0 && (
+                <div>
+                  Ranked by{' '}
+                  <b data-testid="sb-trace-ranking-keys">
+                    {[sortLabel, ...thenBy.map((k) => sortKeyLabel(k.field))].join(', then ')}
+                  </b>{' '}
+                  · ties are finally broken by ticker (A→Z)
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -189,6 +210,11 @@ export function SelectionTraceView({ jobId }: { jobId: string | null }) {
                     <th>Name</th>
                     <th>Sector</th>
                     <th className="num">{sortLabel}</th>
+                    {thenBy.map((k) => (
+                      <th key={k.field} className="num" data-testid={`sb-trace-tiebreak-col-${k.field}`}>
+                        {sortKeyLabel(k.field)}
+                      </th>
+                    ))}
                     <th className="num">Rank</th>
                     <th className="num">Weight</th>
                     {showIndexWeight && <th className="num">Index weight</th>}
@@ -203,6 +229,11 @@ export function SelectionTraceView({ jobId }: { jobId: string | null }) {
                       <td className="name-cell dim">{r.name}</td>
                       <td className="dim">{r.sector ?? '—'}</td>
                       <td className="num">{fmtScore(r.score)}</td>
+                      {thenBy.map((k) => (
+                        <td key={k.field} className="num" data-testid={`sb-trace-tiebreak-${k.field}`}>
+                          {fmtScore(tiebreakValue(r, k.field))}
+                        </td>
+                      ))}
                       <td className="num">{r.rank ?? '—'}</td>
                       <td className="num">{r.weight_pct != null ? `${r.weight_pct.toFixed(2)}%` : '—'}</td>
                       {showIndexWeight && <td className="num">{fmtIndexWeight(r.index_weight)}</td>}

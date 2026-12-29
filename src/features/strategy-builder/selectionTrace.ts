@@ -5,6 +5,7 @@
 // executable check `tests/checks/funnel-view.ts` (Playwright can't launch in
 // this WSL, so this is the oracle that actually runs).
 import type {
+  ThenByKey,
   SelectionRow,
   SelectionStage,
   SelectionStageKey,
@@ -163,4 +164,19 @@ export function universeSourceLabel(trace: Pick<SelectionTraceResponse, 'univers
   const src = trace.universe_source;
   if (src && src.type === 'basket') return src.name ? `Basket · ${src.name}` : 'Basket';
   return 'Filters';
+}
+
+/** The tiebreak keys of a trace (#447), in order — one table column each.
+ *  Absent, null or malformed (an API older than the keys, or a strategy
+ *  without them) → none, and the view renders as it did before. */
+export function traceThenBy(trace: Pick<SelectionTraceResponse, 'then_by'>): ThenByKey[] {
+  const raw = trace.then_by;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is ThenByKey => !!k && typeof k.field === 'string' && k.field !== '');
+}
+
+/** A row's value for one tiebreak key; no map (older API) or no value → null. */
+export function tiebreakValue(row: SelectionRow, field: string): number | null {
+  const v = row.tiebreak_values?.[field];
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
