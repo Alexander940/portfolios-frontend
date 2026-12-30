@@ -24,10 +24,13 @@ import {
   PERFORMANCE_METRICS,
   REBALANCE_ON_OPTIONS,
   ruleListError,
+  MAX_THEN_BY,
   SORT_FIELDS,
   sortHiddenInMarket,
+  thenByOptions,
+  withSortBy,
 } from '../mapping';
-import type { BuilderConfig, Market, RuleSectionKey } from '../types';
+import type { BuilderConfig, Market, RuleSectionKey, ThenByKey } from '../types';
 import { ExclusionPicker } from './ExclusionPicker';
 import { FundamentalFilterGroup } from './FundamentalFilterGroup';
 import { NumField, Section, ToggleRow, Tip } from './formBits';
@@ -159,6 +162,35 @@ export function BuilderForm({
   // «Rank by» options: the market's ones, plus the current value if a loaded
   // strategy uses a hidden one (the select must show what is saved).
   const sortOptions = SORT_FIELDS.filter((f) => !sortHiddenInMarket(f.k, cfg.market) || f.k === cfg.sortBy);
+  // «Then by» rows (#447). Adding or removing a row shifts the indexes the
+  // lint errors point at, so those clear every row's error; editing a row
+  // clears its own.
+  const clearThenByLint = () =>
+    setLintErr((r) => {
+      const stale = Object.keys(r).filter((k) => k.startsWith('thenBy.'));
+      if (stale.length === 0) return r;
+      const next = { ...r };
+      for (const k of stale) delete next[k as LintErrorSlot];
+      return next;
+    });
+  const setThenByRow = (i: number, patch: Partial<ThenByKey>) => {
+    setCfg((c) => ({ ...c, thenBy: c.thenBy.map((t, j) => (j === i ? { ...t, ...patch } : t)) }));
+    clearLint(`thenBy.${i}`);
+  };
+  const removeThenBy = (i: number) => {
+    setCfg((c) => ({ ...c, thenBy: c.thenBy.filter((_, j) => j !== i) }));
+    clearThenByLint();
+  };
+  const addThenBy = () => {
+    setCfg((c) => {
+      const field = thenByOptions(c, c.thenBy.length)[0]?.k;
+      if (!field || c.thenBy.length >= MAX_THEN_BY) return c;
+      return { ...c, thenBy: [...c.thenBy, { field, order: 'desc' }] };
+    });
+    clearThenByLint();
+  };
+  const canAddThenBy =
+    cfg.thenBy.length < MAX_THEN_BY && thenByOptions(cfg, cfg.thenBy.length).length > 0;
   const toggleSection = (n: number) => setOpen((o) => ({ ...o, [n]: !o[n] }));
   // #310 — «Hold conditions» subpanel: collapsed unless the strategy already
   // carries some, so a form without them looks exactly as before.
@@ -257,8 +289,17 @@ export function BuilderForm({
         <ServerError text={rejected.form} />
         {Object.keys(lintErr).length > 0 && (
           <div className="sb-field-error sb-server-error" role="alert" data-testid="sb-lint-banner">
-            <Icon name="warn" size={11} /> The backtest was rejected: some fields have no history in the{' '}
-            {isCo ? 'Colombian' : 'US'} market for this window. Each reason is shown next to its field.
+            <Icon name="warn" size={11} />{' '}
+            {Object.keys(lintErr).every((k) => k.startsWith('thenBy.')) ? (
+              // Only «Then by» keys (#447): they can fail for other reasons
+              // than the market's history.
+              <>The backtest was rejected: a “Then by” key can't be used in this backtest. The reason is shown next to its row.</>
+            ) : (
+              <>
+                The backtest was rejected: some fields have no history in the {isCo ? 'Colombian' : 'US'} market
+                for this window. Each reason is shown next to its field.
+              </>
+            )}
           </div>
         )}
         <LintError slot="form" text={lintErr.form} />
@@ -610,8 +651,12 @@ export function BuilderForm({
                 <select
                   className="sb-select"
                   value={cfg.sortBy}
+                  data-testid="sb-rank-by"
                   onChange={(e) => {
-                    set({ sortBy: e.target.value });
+                    const sortBy = e.target.value;
+                    // A «Then by» row on the new field goes away (#447).
+                    if (cfg.thenBy.some((t) => t.field === sortBy)) clearThenByLint();
+                    setCfg((c) => withSortBy(c, sortBy));
                     clearLint('sortBy');
                   }}
                 >
@@ -650,6 +695,75 @@ export function BuilderForm({
               min={1}
               error={errors.topN}
             />
+          </div>
+          {/* «Then by» (#447): up to 3 tiebreak keys → selection.then_by. */}
+          <div className="sb-field" data-testid="sb-then-by">
+            <div className="sb-field-label">
+              Then by{' '}
+              <Tip text="Tiebreak keys: names tied on “Rank by” are ordered by the first key, names still tied by the next one. Up to 3." />
+            </div>
+            {cfg.thenBy.map((t, i) => (
+              <div key={i} data-testid={`sb-then-by-row-${i}`} style={{ marginTop: i === 0 ? 2 : 8 }}>
+                <div className="sb-grid-3" style={{ alignItems: 'center' }}>
+                  <div className="sb-select-wrap">
+                    <select
+                      className="sb-select"
+                      aria-label={`Then by field ${i + 1}`}
+                      data-testid={`sb-then-by-field-${i}`}
+                      value={t.field}
+                      onChange={(e) => setThenByRow(i, { field: e.target.value })}
+                    >
+                      {thenByOptions(cfg, i).map((f) => (
+                        <option key={f.k} value={f.k}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sb-select-wrap">
+                    <select
+                      className="sb-select"
+                      aria-label={`Then by direction ${i + 1}`}
+                      data-testid={`sb-then-by-order-${i}`}
+                      value={t.order}
+                      onChange={(e) => setThenByRow(i, { order: e.target.value === 'asc' ? 'asc' : 'desc' })}
+                    >
+                      <option value="desc">Highest first</option>
+                      <option value="asc">Lowest first</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="sb-icon-btn"
+                    title="Remove"
+                    aria-label={`Remove then by ${i + 1}`}
+                    data-testid={`sb-then-by-remove-${i}`}
+                    onClick={() => removeThenBy(i)}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                </div>
+                <LintError slot={`thenBy.${i}`} text={lintErr[`thenBy.${i}`]} />
+              </div>
+            ))}
+            {canAddThenBy && (
+              <div style={{ marginTop: cfg.thenBy.length ? 8 : 2 }}>
+                <button
+                  type="button"
+                  className="sb-or-new sb-cmp-new"
+                  data-testid="sb-then-by-add"
+                  title="Add a tiebreak key"
+                  onClick={addThenBy}
+                >
+                  {/* «Then by», not «Add»: the filter modal's e2e specs find
+                      their button by /Apply|Add/ across the whole page. */}
+                  <Icon name="plus" size={12} /> Then by
+                </button>
+              </div>
+            )}
+            <div className="sb-field-hint" data-testid="sb-then-by-hint">
+              Ties are finally broken by ticker (A→Z)
+            </div>
           </div>
         </Section>
 
